@@ -177,7 +177,9 @@ describe('ConditionLakehouseService', () => {
 
     it('classifies a condition expiring one millisecond after asOfDate as still active', async () => {
       http.mockReturnValue(
-        okHttp([{ condition_id: 'c1', condition_inception_ts: '2024-01-01T00:00:00.000Z', condition_expiry_ts: '2024-06-15T12:00:00.001Z' }]),
+        okHttp([
+          { condition_id: 'c1', condition_inception_ts: '2024-01-01T00:00:00.000Z', condition_expiry_ts: '2024-06-15T12:00:00.001Z' },
+        ]),
       );
       const result: any = await service.getConditionsListByAccount('acc1', 'DEFAULT', asOfDate);
       expect(result.conditions[0].isActive).toBe(true);
@@ -294,7 +296,9 @@ describe('ConditionLakehouseService', () => {
         if (sql.includes('FROM conditions')) {
           if (sql.includes("'acc1'")) {
             // found only via the account_id fallback, since 'acc1' isn't a real condition_key_key
-            return okHttp([{ condition_id: 'c1', condition_type: 'block', account_id: 'acc1', condition_inception_ts: '2020-01-01T00:00:00.000Z' }]);
+            return okHttp([
+              { condition_id: 'c1', condition_type: 'block', account_id: 'acc1', condition_inception_ts: '2020-01-01T00:00:00.000Z' },
+            ]);
           }
           return okHttp([]);
         }
@@ -317,7 +321,9 @@ describe('ConditionLakehouseService', () => {
       expect(result.creditor.accounts[0].isTransactionAccount).toBe(true);
 
       const debtorConditionsSql = http.mock.calls.find(
-        (call) => (call[1] as { sql_query: string }).sql_query.includes('FROM conditions') && (call[1] as { sql_query: string }).sql_query.includes("'acc1'"),
+        (call) =>
+          (call[1] as { sql_query: string }).sql_query.includes('FROM conditions') &&
+          (call[1] as { sql_query: string }).sql_query.includes("'acc1'"),
       )?.[1].sql_query as string;
       expect(debtorConditionsSql).toMatch(/SELECT[\s\S]*\bentity_id\b[\s\S]*FROM conditions/);
     });
@@ -444,7 +450,9 @@ describe('ConditionLakehouseService', () => {
         }
         if (sql.includes("target_type = 'ENTITY'")) {
           entitySql.push(sql);
-          return okHttp(sql.includes("'entity2'") ? [{ condition_id: 'ec2', condition_type: 'overridable-block', entity_id: 'entity2' }] : []);
+          return okHttp(
+            sql.includes("'entity2'") ? [{ condition_id: 'ec2', condition_type: 'overridable-block', entity_id: 'entity2' }] : [],
+          );
         }
         return okHttp([]);
       });
@@ -485,7 +493,9 @@ describe('ConditionLakehouseService', () => {
             return okHttp([{ source: sql.includes("'acc1MSISDNfsp001'") ? 'entity1TAZAMA_EID' : 'entity2TAZAMA_EID' }]);
           }
           if (sql.includes("target_type = 'ENTITY'")) {
-            return okHttp(sql.includes("'entity1'") ? [{ condition_id: 'ec1', condition_type: 'non-overridable-block', entity_id: 'entity1' }] : []);
+            return okHttp(
+              sql.includes("'entity1'") ? [{ condition_id: 'ec1', condition_type: 'non-overridable-block', entity_id: 'entity1' }] : [],
+            );
           }
           return okHttp([]);
         });
@@ -539,7 +549,9 @@ describe('ConditionLakehouseService', () => {
         http.mockImplementation((_url: string, body: { sql_query: string }) => {
           const sql = body.sql_query ?? '';
           sqls.push(sql);
-          return okHttp(sql.includes('FROM transaction_detail') ? [{ ...txRow, debtor_id: 'entity1TAZAMA_EID', creditor_id: 'entity2TAZAMA_EID' }] : []);
+          return okHttp(
+            sql.includes('FROM transaction_detail') ? [{ ...txRow, debtor_id: 'entity1TAZAMA_EID', creditor_id: 'entity2TAZAMA_EID' }] : [],
+          );
         });
 
         const result = await service.getConditionsContextByTransaction('e2e1', 'DEFAULT');
@@ -566,9 +578,15 @@ describe('ConditionLakehouseService', () => {
       expect(result.metadata.asOfDate).toBe('2024-01-01T00:00:00.000Z');
     });
 
-    it("lets an explicit asOfDate win over the asOf mode", async () => {
+    it('lets an explicit asOfDate win over the asOf mode', async () => {
       http.mockReturnValueOnce(okHttp([{ transaction_id: 1, tx_event_ts: '2024-01-01T00:00:00.000Z', tx_type: 'pacs.008.001.10' }]));
-      const result = await service.getConditionsContextByTransaction('e2e1', 'DEFAULT', '2025-06-01T00:00:00.000Z', undefined, 'transaction');
+      const result = await service.getConditionsContextByTransaction(
+        'e2e1',
+        'DEFAULT',
+        '2025-06-01T00:00:00.000Z',
+        undefined,
+        'transaction',
+      );
 
       expect(result.metadata.asOfDate).toBe('2025-06-01T00:00:00.000Z');
     });

@@ -420,7 +420,7 @@ describe('AlertsLakehouseService', () => {
       expect(parsedRules[0].ruleId).toBe('rule-010');
     });
 
-    it('parses a typology\'s rules when returned as a JSON string instead of an array', async () => {
+    it("parses a typology's rules when returned as a JSON string instead of an array", async () => {
       http.mockReturnValue(
         okHttp([
           {
@@ -432,9 +432,7 @@ describe('AlertsLakehouseService', () => {
                 typology_cfg: '004@1.0.0',
                 typology_score: 400,
                 rule_count_in_typology: 1,
-                rules: JSON.stringify([
-                  { rule_id: 'rule-020', rule_weight: 150, rule_sub_ref: '.02', rule_independent_variable: null },
-                ]),
+                rules: JSON.stringify([{ rule_id: 'rule-020', rule_weight: 150, rule_sub_ref: '.02', rule_independent_variable: null }]),
               },
             ],
           },
@@ -625,7 +623,9 @@ describe('AlertsLakehouseService', () => {
     });
 
     it('reads the single aggregate row as the summary', async () => {
-      http.mockReturnValue(okHttp([{ total_alerts: '44', cases_opened: '44', investigations: '2', sar_filings: '0', total_value: '1234.5' }]));
+      http.mockReturnValue(
+        okHttp([{ total_alerts: '44', cases_opened: '44', investigations: '2', sar_filings: '0', total_value: '1234.5' }]),
+      );
 
       const result = await service.getAlertHistorySummary('DEFAULT', 'entity1', 'year');
 
@@ -654,9 +654,7 @@ describe('AlertsLakehouseService', () => {
 
     it('throws on error', async () => {
       http.mockReturnValue(errHttp());
-      await expect(service.getAlertHistorySummary('DEFAULT', 'entity1', 'day')).rejects.toThrow(
-        'Failed to fetch alert history summary',
-      );
+      await expect(service.getAlertHistorySummary('DEFAULT', 'entity1', 'day')).rejects.toThrow('Failed to fetch alert history summary');
     });
   });
 
@@ -684,9 +682,7 @@ describe('AlertsLakehouseService', () => {
 
     it('throws on error', async () => {
       http.mockReturnValue(errHttp());
-      await expect(service.getAlertHistoryTimeline('DEFAULT', 'entity1', 'day')).rejects.toThrow(
-        'Failed to fetch alert history timeline',
-      );
+      await expect(service.getAlertHistoryTimeline('DEFAULT', 'entity1', 'day')).rejects.toThrow('Failed to fetch alert history timeline');
     });
   });
 

@@ -264,7 +264,7 @@ describe('TransactionLakehouseService', () => {
       expect(result.connectedAccounts[0].transactionStats.frequency).toBe('0.3/day');
     });
 
-    it('marks a connected account with alerts using its OWN alert history, not the center account\'s', async () => {
+    it("marks a connected account with alerts using its OWN alert history, not the center account's", async () => {
       http
         .mockReturnValueOnce(okHttp([{ account_id: 'acc1', account_name: 'Center' }]))
         .mockReturnValueOnce(
@@ -321,7 +321,7 @@ describe('TransactionLakehouseService', () => {
       expect(result.centerAccount.isInvestigated).toBe(true);
     });
 
-    it('includes each node\'s counterparty identifier alongside its account identifier', async () => {
+    it("includes each node's counterparty identifier alongside its account identifier", async () => {
       http
         .mockReturnValueOnce(okHttp([{ account_id: 'acc1', account_name: 'Center' }]))
         .mockReturnValueOnce(
@@ -481,9 +481,33 @@ describe('TransactionLakehouseService', () => {
       http
         .mockReturnValueOnce(
           okHttp([
-            { transaction_id: 'tx1', event_date: '2024-01-01', tx_amount: 100, tx_ccy: 'USD', tx_type: 'pacs.008.001.10', is_alerted: 0, is_investigated: 0 },
-            { transaction_id: 'tx1', event_date: '2024-01-01', tx_amount: 100, tx_ccy: 'USD', tx_type: 'pacs.002.001.12', is_alerted: 0, is_investigated: 0 },
-            { transaction_id: 'tx1', event_date: '2024-01-01', tx_amount: 100, tx_ccy: 'USD', tx_type: 'pacs.002.001.12', is_alerted: 0, is_investigated: 0 },
+            {
+              transaction_id: 'tx1',
+              event_date: '2024-01-01',
+              tx_amount: 100,
+              tx_ccy: 'USD',
+              tx_type: 'pacs.008.001.10',
+              is_alerted: 0,
+              is_investigated: 0,
+            },
+            {
+              transaction_id: 'tx1',
+              event_date: '2024-01-01',
+              tx_amount: 100,
+              tx_ccy: 'USD',
+              tx_type: 'pacs.002.001.12',
+              is_alerted: 0,
+              is_investigated: 0,
+            },
+            {
+              transaction_id: 'tx1',
+              event_date: '2024-01-01',
+              tx_amount: 100,
+              tx_ccy: 'USD',
+              tx_type: 'pacs.002.001.12',
+              is_alerted: 0,
+              is_investigated: 0,
+            },
           ]),
         )
         .mockReturnValueOnce(okHttp([]));

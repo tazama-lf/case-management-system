@@ -31,7 +31,14 @@ describe('JupyterProxyController', () => {
 
       expect(result).toEqual({ transaction: { transactionId: 'TXN-1' } });
       expect(proxyService.getConditionsContextByTransaction).toHaveBeenCalledTimes(1);
-      expect(proxyService.getConditionsContextByTransaction).toHaveBeenCalledWith(USER_ID, 'TXN-1', 'DEFAULT', undefined, JWT, 'transaction');
+      expect(proxyService.getConditionsContextByTransaction).toHaveBeenCalledWith(
+        USER_ID,
+        'TXN-1',
+        'DEFAULT',
+        undefined,
+        JWT,
+        'transaction',
+      );
     });
 
     it("passes asOf = 'now' to the service", async () => {

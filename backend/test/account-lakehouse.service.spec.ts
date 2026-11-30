@@ -122,8 +122,22 @@ describe('AccountLakehouseService', () => {
       it('counts the transactions of an account whose edges carry the composite id', async () => {
         http.mockReturnValueOnce(okHttp(holderRows)).mockReturnValueOnce(
           okHttp([
-            { from_account_id: 'acc1MSISDNfsp001', to_account_id: 'acc2MSISDNfsp002', tx_count: 4, total_amount: 400, is_alerted_edge: 0, is_investigated_edge: 0 },
-            { from_account_id: 'acc3MSISDNfsp001', to_account_id: 'acc1MSISDNfsp001', tx_count: 3, total_amount: 300, is_alerted_edge: 1, is_investigated_edge: 0 },
+            {
+              from_account_id: 'acc1MSISDNfsp001',
+              to_account_id: 'acc2MSISDNfsp002',
+              tx_count: 4,
+              total_amount: 400,
+              is_alerted_edge: 0,
+              is_investigated_edge: 0,
+            },
+            {
+              from_account_id: 'acc3MSISDNfsp001',
+              to_account_id: 'acc1MSISDNfsp001',
+              tx_count: 3,
+              total_amount: 300,
+              is_alerted_edge: 1,
+              is_investigated_edge: 0,
+            },
           ]),
         );
 
@@ -149,7 +163,16 @@ describe('AccountLakehouseService', () => {
 
       it('still counts edge rows that carry the plain id', async () => {
         http.mockReturnValueOnce(okHttp(holderRows)).mockReturnValueOnce(
-          okHttp([{ from_account_id: 'acc1', to_account_id: 'acc2', tx_count: 2, total_amount: 200, is_alerted_edge: 0, is_investigated_edge: 0 }]),
+          okHttp([
+            {
+              from_account_id: 'acc1',
+              to_account_id: 'acc2',
+              tx_count: 2,
+              total_amount: 200,
+              is_alerted_edge: 0,
+              is_investigated_edge: 0,
+            },
+          ]),
         );
 
         const result = await service.getAccountNodeFullData('entity1', 'DEFAULT', 'month');
@@ -158,17 +181,33 @@ describe('AccountLakehouseService', () => {
       });
 
       it('gives each held account its own stats when the entity holds two accounts', async () => {
-        http.mockReturnValueOnce(
-          okHttp([
-            { source: 'entity1TAZAMA_EID', destination: 'acc1MSISDNfsp001', tenant_id: 'DEFAULT' },
-            { source: 'entity1TAZAMA_EID', destination: 'acc2MSISDNfsp002', tenant_id: 'DEFAULT' },
-          ]),
-        ).mockReturnValueOnce(
-          okHttp([
-            { from_account_id: 'acc1MSISDNfsp001', to_account_id: 'acc2MSISDNfsp002', tx_count: 5, total_amount: 500, is_alerted_edge: 0, is_investigated_edge: 0 },
-            { from_account_id: 'acc9MSISDNfsp001', to_account_id: 'acc2MSISDNfsp002', tx_count: 1, total_amount: 100, is_alerted_edge: 0, is_investigated_edge: 0 },
-          ]),
-        );
+        http
+          .mockReturnValueOnce(
+            okHttp([
+              { source: 'entity1TAZAMA_EID', destination: 'acc1MSISDNfsp001', tenant_id: 'DEFAULT' },
+              { source: 'entity1TAZAMA_EID', destination: 'acc2MSISDNfsp002', tenant_id: 'DEFAULT' },
+            ]),
+          )
+          .mockReturnValueOnce(
+            okHttp([
+              {
+                from_account_id: 'acc1MSISDNfsp001',
+                to_account_id: 'acc2MSISDNfsp002',
+                tx_count: 5,
+                total_amount: 500,
+                is_alerted_edge: 0,
+                is_investigated_edge: 0,
+              },
+              {
+                from_account_id: 'acc9MSISDNfsp001',
+                to_account_id: 'acc2MSISDNfsp002',
+                tx_count: 1,
+                total_amount: 100,
+                is_alerted_edge: 0,
+                is_investigated_edge: 0,
+              },
+            ]),
+          );
 
         const result = await service.getAccountNodeFullData('entity1', 'DEFAULT', 'month');
 
@@ -295,8 +334,20 @@ describe('AccountLakehouseService', () => {
       expect(result.network.edges.length).toBe(2);
       expect(result.network.edges).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ source: 'entity1', target: 'acc1', txCount: 5, totalAmount: 500, relationship: 'Account Holder Relationship' }),
-          expect.objectContaining({ source: 'entity1', target: 'acc2', txCount: 8, totalAmount: 800, relationship: 'Account Holder Relationship' }),
+          expect.objectContaining({
+            source: 'entity1',
+            target: 'acc1',
+            txCount: 5,
+            totalAmount: 500,
+            relationship: 'Account Holder Relationship',
+          }),
+          expect.objectContaining({
+            source: 'entity1',
+            target: 'acc2',
+            txCount: 8,
+            totalAmount: 800,
+            relationship: 'Account Holder Relationship',
+          }),
         ]),
       );
       // Counterparty-level totals come from the underlying transactions (deduplicated), not summed
@@ -538,9 +589,7 @@ describe('AccountLakehouseService', () => {
         ]),
       );
       expect(result.network.nodes).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({ id: 'cp3', label: 'Second Name', name: 'Second Name', degree: 2 }),
-        ]),
+        expect.arrayContaining([expect.objectContaining({ id: 'cp3', label: 'Second Name', name: 'Second Name', degree: 2 })]),
       );
     });
 
