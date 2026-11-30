@@ -21,6 +21,32 @@ describe('triageService', () => {
     vi.restoreAllMocks();
   });
 
+  describe('getEvaluationDescriptions', () => {
+    it('uses the CMS client with cancellation and no shared caching', async () => {
+      const controller = new AbortController();
+      const response = { alertId: 123, typologies: [] };
+      mockApi.get.mockResolvedValueOnce(response);
+
+      await expect(
+        triageService.getEvaluationDescriptions(123, controller.signal),
+      ).resolves.toEqual(response);
+
+      expect(mockApi.get).toHaveBeenCalledWith(
+        '/api/v1/alert/123/evaluation-descriptions',
+        { signal: controller.signal, cache: 'no-store' },
+      );
+    });
+
+    it('preserves client rejection without replacing authentication behavior', async () => {
+      const error = new Error('Session expired');
+      mockApi.get.mockRejectedValueOnce(error);
+
+      await expect(triageService.getEvaluationDescriptions(123)).rejects.toBe(
+        error,
+      );
+    });
+  });
+
   describe('getAlerts', () => {
     it('builds query params when fetching alerts and hydrates each alert', async () => {
       mockApi.get.mockResolvedValueOnce({
