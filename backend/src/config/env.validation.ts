@@ -37,6 +37,10 @@ class EnvironmentVariables {
   @IsString()
   TAZAMA_AUTH_URL!: string;
 
+  @IsOptional()
+  @IsString()
+  ADMIN_SERVICE_URL?: string;
+
   @IsString()
   @IsOptional()
   AI_MODEL_ENDPOINT?: string;

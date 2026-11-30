@@ -1,4 +1,4 @@
-import { Controller, Get, Query, Req, BadRequestException, UseGuards, Param } from '@nestjs/common';
+import { Controller, Get, Query, Req, BadRequestException, UseGuards, Param, Header, ParseIntPipe } from '@nestjs/common';
 import { ApiOperation, ApiQuery, ApiResponse, ApiBearerAuth, ApiParam } from '@nestjs/swagger';
 import { RequireInvestigatorOrSupervisorRoleOrComplianceRole } from '../../decorators/auth.decorator';
 import { AuthenticatedRequest } from '../../utils/types/auth.types';
@@ -10,6 +10,8 @@ import { AlertDetailsResponseDTO } from './dto/AlertDetailsResponse.dto';
 import { AlertActionHistoryDTO } from './dto/AlertActionHistory.dto';
 import { Priority, Prisma } from '@prisma/client-cms';
 import { transactionDataResponseDTO } from './dto/transactionHistory.dto';
+import { EvaluationDescriptionService } from './evaluation-description.service';
+import { AlertEvaluationDescriptionsDTO } from './dto/AlertEvaluationDescriptions.dto';
 
 @Controller('api/v1/alert')
 @UseGuards(TazamaAuthGuard)
@@ -17,6 +19,7 @@ export class AlertController {
   constructor(
     private readonly alertStatisticsService: AlertStatisticsService,
     private readonly alertService: AlertService,
+    private readonly evaluationDescriptionService: EvaluationDescriptionService,
   ) {}
 
   /**
@@ -204,6 +207,32 @@ export class AlertController {
     const userJwt = this.extractJwt(req);
 
     return await this.alertService.getAlertTransactionalData(alertId, tenantId, userJwt);
+  }
+
+  @Get(':alertId/evaluation-descriptions')
+  @RequireInvestigatorOrSupervisorRoleOrComplianceRole()
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary: 'Get evaluation descriptions',
+    description: 'Retrieve separate description metadata using exact evaluated configuration identities.',
+  })
+  @ApiParam({ name: 'alertId', type: Number })
+  @ApiResponse({ status: 200, type: AlertEvaluationDescriptionsDTO })
+  @ApiResponse({ status: 400, description: 'Invalid alert identifier' })
+  @ApiResponse({ status: 401, description: 'CMS authentication failed' })
+  @ApiResponse({ status: 404, description: 'Alert not accessible' })
+  @Header('Cache-Control', 'private, no-store')
+  @Header('Pragma', 'no-cache')
+  async getEvaluationDescriptions(
+    @Param('alertId', ParseIntPipe) alertId: number,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<AlertEvaluationDescriptionsDTO> {
+    const { tenantId, clientId, tokenString } = req.user.token;
+
+    if (!tenantId) throw new BadRequestException('Missing tenantId');
+    if (!clientId) throw new BadRequestException('Missing userId');
+
+    return await this.evaluationDescriptionService.get(alertId, tenantId, tokenString);
   }
 
   @Get(':alertId')
