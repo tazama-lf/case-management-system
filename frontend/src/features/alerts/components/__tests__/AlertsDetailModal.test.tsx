@@ -1240,6 +1240,144 @@ describe('AlertsDetailModal', () => {
       expect(canonical).toEqual(original);
     });
 
+    const firstOccurrenceIndex = 0;
+    const descriptionFieldCount = 2;
+
+    it.each([
+      { id: 'EFRuP@4.0.0', synthetic: true, subRuleRef: 'none' },
+      { id: 'other-flow-processor@4.0.0', synthetic: true, subRuleRef: 'none' },
+      { id: 'EFRuP@4.0.0', synthetic: true, subRuleRef: '.err' },
+      { id: 'Rule@Case', synthetic: false, subRuleRef: '.02' },
+    ])(
+      'preserves synthetic presentation and ordinary fallbacks for $id / $subRuleRef',
+      async ({ id, synthetic, subRuleRef }) => {
+        const evaluated = {
+          ...typology,
+          ruleResults: [{ ...rule, id, subRuleRef }],
+        };
+        mockGetAlertById.mockResolvedValue(evaluationAlert([evaluated]));
+        mockGetEvaluationDescriptions.mockResolvedValue({
+          alertId: 123,
+          typologies: [
+            {
+              index: firstOccurrenceIndex,
+              identity: { id: typology.id, cfg: typology.cfg },
+              description: available('Typology presentation'),
+              rules: [
+                {
+                  index: firstOccurrenceIndex,
+                  identity: { id, cfg: rule.cfg },
+                  description: {
+                    status: 'unavailable',
+                    reason: synthetic ? 'synthetic' : 'not-found',
+                  },
+                  outcome:
+                    subRuleRef === '.err'
+                      ? {
+                          status: 'available',
+                          text: 'Stored synthetic runtime failure',
+                          source: 'evaluation',
+                        }
+                      : {
+                          status: 'unavailable',
+                          reason: synthetic ? 'synthetic' : 'not-found',
+                        },
+                },
+              ],
+            },
+          ],
+        });
+
+        renderModal();
+        await screen.findByText('(Typology presentation)');
+        const identifier = await screen.findByText(id);
+        const row = identifier.parentElement!.parentElement!;
+        const content = within(row);
+        expect(
+          content.getByText(`Sub-ref: ${subRuleRef}`, { exact: false }),
+        ).toBeInTheDocument();
+        expect(content.getByText('Weight: 0.00')).toBeInTheDocument();
+        expect(
+          content.getByText('Independent Variable: 9.090909090909092'),
+        ).toBeInTheDocument();
+
+        if (synthetic) {
+          expect(
+            content.queryByText('(Description unavailable.)'),
+          ).not.toBeInTheDocument();
+        } else {
+          expect(
+            content.getAllByText('(Description unavailable.)'),
+          ).toHaveLength(descriptionFieldCount);
+        }
+        if (subRuleRef === '.err') {
+          expect(
+            content.getByText('(Stored synthetic runtime failure)'),
+          ).toBeInTheDocument();
+        }
+      },
+    );
+
+    it.each(['pending', 'failed'] as const)(
+      'omits EFRuP placeholders while metadata is %s',
+      async (state) => {
+        const evaluated = {
+          ...typology,
+          ruleResults: [
+            { ...rule, id: 'EFRuP@4.0.0', cfg: 'none', subRuleRef: 'none' },
+          ],
+        };
+        mockGetAlertById.mockResolvedValue(evaluationAlert([evaluated]));
+        if (state === 'pending') {
+          mockGetEvaluationDescriptions.mockReturnValue(
+            deferred<EvaluationDescriptionsResponse>().promise,
+          );
+        } else {
+          mockGetEvaluationDescriptions.mockRejectedValue(
+            new Error('Metadata unavailable'),
+          );
+        }
+
+        renderModal();
+        const identifier = await screen.findByText('EFRuP@4.0.0');
+        const row = identifier.parentElement!.parentElement!;
+        expect(
+          within(row).queryByText(
+            /\((?:Loading description\.\.\.|Description unavailable\.)\)/u,
+          ),
+        ).not.toBeInTheDocument();
+        expect(
+          within(row).getByText('Sub-ref: none', { exact: false }),
+        ).toBeInTheDocument();
+      },
+    );
+
+    it('does not accept a synthetic classification for a mismatched occurrence', async () => {
+      mockGetAlertById.mockResolvedValue(evaluationAlert());
+      const response = responseFor();
+      response.typologies[firstOccurrenceIndex].rules[
+        firstOccurrenceIndex
+      ].identity = {
+        id: 'Foreign',
+        cfg: rule.cfg,
+      };
+      response.typologies[firstOccurrenceIndex].rules[
+        firstOccurrenceIndex
+      ].description = {
+        status: 'unavailable',
+        reason: 'synthetic',
+      };
+      mockGetEvaluationDescriptions.mockResolvedValue(response);
+      renderModal();
+      await screen.findByText('(Typology 0)');
+      const identifiers = await screen.findAllByText(rule.id);
+      const row =
+        identifiers[firstOccurrenceIndex].parentElement!.parentElement!;
+      expect(
+        within(row).getAllByText('(Description unavailable.)'),
+      ).toHaveLength(descriptionFieldCount);
+    });
+
     it('discards metadata from a previously selected alert', async () => {
       const old = deferred<EvaluationDescriptionsResponse>();
       const current = responseFor();

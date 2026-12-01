@@ -287,7 +287,12 @@ const extractTriggeredTypologies = (
         rule.cfg,
       );
       const ruleId = asString(rule.id, `rule-${ruleIndex + 1}`);
-      const synthetic = ruleId.startsWith('EFRuP@');
+      const metadataDescription = ruleMetadata?.description;
+      const synthetic =
+        ruleId.startsWith('EFRuP@') ||
+        (isRecord(metadataDescription) &&
+          metadataDescription.status === 'unavailable' &&
+          metadataDescription.reason === 'synthetic');
 
       rules.push({
         sourceIndex: ruleIndex,
@@ -296,11 +301,13 @@ const extractTriggeredTypologies = (
         ruleWeight: asNumber(rule.wght ?? rule.weight, 0),
         subRef: asString(rule.subRuleRef),
         independentVariable: rule.indpdntVarbl ?? rule.independentVariable,
-        description: descriptionText(
-          synthetic ? undefined : ruleMetadata?.description,
-          synthetic ? false : loading,
-        ),
-        outcomeDescription: descriptionText(ruleMetadata?.outcome, loading),
+        description: synthetic
+          ? ''
+          : descriptionText(metadataDescription, loading),
+        outcomeDescription:
+          synthetic && rule.subRuleRef !== '.err'
+            ? ''
+            : descriptionText(ruleMetadata?.outcome, loading),
       });
     });
 
@@ -1234,7 +1241,9 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
                                   <div className="min-w-0 flex-1">
                                     <div className="whitespace-pre-wrap break-words text-sm text-gray-900 [overflow-wrap:anywhere]">
                                       <span>{rule.ruleId}</span>{' '}
-                                      <span>({rule.description})</span>{' '}
+                                      {rule.description && (
+                                        <span>({rule.description})</span>
+                                      )}{' '}
                                       <span className="text-xs text-gray-500">
                                         [cfg: {rule.ruleCfg}]
                                       </span>
@@ -1247,7 +1256,11 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
                                     {rule.subRef && (
                                       <div className="mt-0.5 whitespace-pre-wrap break-words text-xs text-gray-500 [overflow-wrap:anywhere]">
                                         Sub-ref: {rule.subRef}{' '}
-                                        <span>({rule.outcomeDescription})</span>
+                                        {rule.outcomeDescription && (
+                                          <span>
+                                            ({rule.outcomeDescription})
+                                          </span>
+                                        )}
                                       </div>
                                     )}
 
