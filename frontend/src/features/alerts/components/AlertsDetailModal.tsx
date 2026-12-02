@@ -144,32 +144,38 @@ const originalTypologyIndexes = (
     projection: AlertedTypologyResponse;
   }> = [];
 
-  raw.forEach((value: unknown, index: number): void => {
-    if (!isRecord(value)) return;
+  try {
+    raw.forEach((value: unknown, index: number): void => {
+      if (!value || typeof value !== 'object') return;
+      const evaluated = value as Record<string, unknown>;
+      const workflow = evaluated.workflow as
+        | { alertThreshold?: unknown; interdictionThreshold?: unknown }
+        | null
+        | undefined;
+      const result =
+        typeof evaluated.result === 'number' ? evaluated.result : 0;
+      const threshold = workflow?.alertThreshold ?? 0;
 
-    const workflow = isRecord(value.workflow) ? value.workflow : {};
-    const result = typeof value.result === 'number' ? value.result : 0;
-    const threshold = workflow.alertThreshold ?? 0;
+      if (!(result >= Number(threshold))) return;
 
-    if (
-      (typeof threshold !== 'number' && typeof threshold !== 'string') ||
-      !(result >= Number(threshold))
-    ) {
-      return;
-    }
-
-    candidates.push({
-      index,
-      projection: {
-        id: value.id ?? 'unknown',
-        cfg: value.cfg ?? 'Unknown',
-        result,
-        alertThreshold: threshold,
-        interdictionThreshold: workflow.interdictionThreshold ?? 0,
-        ruleResults: Array.isArray(value.ruleResults) ? value.ruleResults : [],
-      },
+      candidates.push({
+        index,
+        projection: {
+          id: evaluated.id ?? 'unknown',
+          cfg: evaluated.cfg ?? 'Unknown',
+          result,
+          alertThreshold: threshold,
+          interdictionThreshold: workflow?.interdictionThreshold ?? 0,
+          ruleResults: Array.isArray(evaluated.ruleResults)
+            ? evaluated.ruleResults
+            : [],
+        },
+      });
     });
-  });
+  } catch {
+    // The backend also returns no projected typologies if comparison fails.
+    return [];
+  }
 
   if (candidates.length !== sources.length) return [];
 
@@ -290,7 +296,7 @@ const extractTriggeredTypologies = (
         rule.id,
         rule.cfg,
       );
-      const ruleId = asString(rule.id, `rule-${ruleIndex + 1}`);
+      const ruleId = asString(rule.id, `rule-${rules.length + 1}`);
       const metadataDescription = ruleMetadata?.description;
       const synthetic =
         ruleId.startsWith('EFRuP@') ||

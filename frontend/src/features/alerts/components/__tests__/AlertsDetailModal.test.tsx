@@ -870,32 +870,49 @@ describe('AlertsDetailModal', () => {
       alertId: 123,
       typologies: [metadataFor()],
     });
-    const evaluationAlert = (
-      raw: readonly Record<string, unknown>[] = [typology],
-    ) => ({
-      ...baseAlert,
-      alert_data: { status: 'ALRT', tadpResult: { typologyResult: raw } },
-      alerted_typologies: raw.flatMap((value) => {
-        const workflow = value.workflow as
-          | { alertThreshold?: unknown; interdictionThreshold?: number }
-          | undefined;
-        const result = typeof value.result === 'number' ? value.result : 0;
-        const threshold = workflow?.alertThreshold ?? 0;
-        if (!(result >= Number(threshold))) return [];
-        return [
-          {
-            id: value.id,
-            cfg: value.cfg,
-            result,
-            alertThreshold: threshold,
-            interdictionThreshold: workflow?.interdictionThreshold ?? 0,
-            ruleResults: Array.isArray(value.ruleResults)
-              ? value.ruleResults
-              : [],
-          },
-        ];
-      }),
-    });
+    const evaluationAlert = (raw: readonly unknown[] = [typology]) => {
+      let alertedTypologies: Array<{
+        id: unknown;
+        cfg: unknown;
+        result: number;
+        alertThreshold: unknown;
+        interdictionThreshold: unknown;
+        ruleResults: unknown[];
+      }>;
+      try {
+        alertedTypologies = raw.flatMap((value) => {
+          if (!value || typeof value !== 'object') return [];
+          const evaluated = value as Record<string, unknown>;
+          const workflow = evaluated.workflow as
+            | { alertThreshold?: unknown; interdictionThreshold?: unknown }
+            | null
+            | undefined;
+          const result =
+            typeof evaluated.result === 'number' ? evaluated.result : 0;
+          const threshold = workflow?.alertThreshold ?? 0;
+          if (!(result >= Number(threshold))) return [];
+          return [
+            {
+              id: evaluated.id ?? 'unknown',
+              cfg: evaluated.cfg ?? 'Unknown',
+              result,
+              alertThreshold: threshold,
+              interdictionThreshold: workflow?.interdictionThreshold ?? 0,
+              ruleResults: Array.isArray(evaluated.ruleResults)
+                ? evaluated.ruleResults
+                : [],
+            },
+          ];
+        });
+      } catch {
+        alertedTypologies = [];
+      }
+      return {
+        ...baseAlert,
+        alert_data: { status: 'ALRT', tadpResult: { typologyResult: raw } },
+        alerted_typologies: alertedTypologies,
+      };
+    };
     const deferred = <T,>() => {
       let resolve!: (value: T) => void;
       const promise = new Promise<T>((complete) => {
@@ -908,37 +925,193 @@ describe('AlertsDetailModal', () => {
       mockGetEvaluationDescriptions.mockResolvedValue(responseFor());
     });
 
-    it.each([
-      typology.workflow.alertThreshold,
-      typology.result,
-      '50',
-      '100',
-      ' 50 ',
-      '5e1',
-      '',
-      ' ',
-      undefined,
-      null,
-    ])(
-      'associates metadata without replacing the evaluated threshold %p',
-      async (threshold) => {
-        const index = 0;
+    const numericThreshold = typology.workflow.alertThreshold;
+    const aboveResultThreshold = 200;
+    const anotherThreshold = 60;
+
+    const thresholdCases: Array<{
+      name: string;
+      threshold: unknown;
+      included: boolean;
+      rejectsAll: boolean;
+    }> = [
+      {
+        name: 'number',
+        threshold: numericThreshold,
+        included: true,
+        rejectsAll: false,
+      },
+      {
+        name: 'numeric boundary',
+        threshold: typology.result,
+        included: true,
+        rejectsAll: false,
+      },
+      {
+        name: 'numeric string',
+        threshold: '50',
+        included: true,
+        rejectsAll: false,
+      },
+      {
+        name: 'string boundary',
+        threshold: '100',
+        included: true,
+        rejectsAll: false,
+      },
+      {
+        name: 'padded string',
+        threshold: ' 50 ',
+        included: true,
+        rejectsAll: false,
+      },
+      {
+        name: 'exponent string',
+        threshold: '5e1',
+        included: true,
+        rejectsAll: false,
+      },
+      {
+        name: 'empty string',
+        threshold: '',
+        included: true,
+        rejectsAll: false,
+      },
+      {
+        name: 'blank string',
+        threshold: ' ',
+        included: true,
+        rejectsAll: false,
+      },
+      {
+        name: 'missing threshold',
+        threshold: undefined,
+        included: true,
+        rejectsAll: false,
+      },
+      {
+        name: 'null threshold',
+        threshold: null,
+        included: true,
+        rejectsAll: false,
+      },
+      { name: 'true', threshold: true, included: true, rejectsAll: false },
+      { name: 'false', threshold: false, included: true, rejectsAll: false },
+      {
+        name: 'non-numeric string',
+        threshold: 'not-a-number',
+        included: false,
+        rejectsAll: false,
+      },
+      { name: 'empty array', threshold: [], included: true, rejectsAll: false },
+      {
+        name: 'numeric array',
+        threshold: [numericThreshold],
+        included: true,
+        rejectsAll: false,
+      },
+      {
+        name: 'string array',
+        threshold: ['50'],
+        included: true,
+        rejectsAll: false,
+      },
+      {
+        name: 'nonmatching array',
+        threshold: [aboveResultThreshold],
+        included: false,
+        rejectsAll: false,
+      },
+      {
+        name: 'multiple-element array',
+        threshold: [numericThreshold, anotherThreshold],
+        included: false,
+        rejectsAll: false,
+      },
+      { name: 'object', threshold: {}, included: false, rejectsAll: false },
+      {
+        name: 'shadowed valueOf',
+        threshold: { valueOf: null },
+        included: false,
+        rejectsAll: false,
+      },
+      {
+        name: 'shadowed toString',
+        threshold: { toString: null },
+        included: false,
+        rejectsAll: true,
+      },
+      {
+        name: 'non-callable coercion properties',
+        threshold: { valueOf: 1, toString: 1 },
+        included: false,
+        rejectsAll: true,
+      },
+      {
+        name: 'nested numeric array',
+        threshold: [[numericThreshold]],
+        included: true,
+        rejectsAll: false,
+      },
+      {
+        name: 'array with invalid coercion',
+        threshold: [{ toString: null }],
+        included: false,
+        rejectsAll: true,
+      },
+    ];
+    it.each(thresholdCases)(
+      'matches backend projection for $name',
+      async ({ threshold, included, rejectsAll }) => {
+        const firstIndex = 0;
+        const siblingIndex = 1;
         const defaultThreshold = 0;
         const value = evaluationAlert([
           {
             ...typology,
             workflow: { ...typology.workflow, alertThreshold: threshold },
           },
+          typology,
         ]);
         const before = structuredClone(value);
         mockGetAlertById.mockResolvedValue(value);
+        mockGetEvaluationDescriptions.mockResolvedValue({
+          alertId: 123,
+          typologies: [metadataFor(siblingIndex), metadataFor(firstIndex)],
+        });
         renderModal();
-        expect(await screen.findByText('(Typology 0)')).toBeInTheDocument();
-        expect(await screen.findByText('(Rule 0 first)')).toBeInTheDocument();
+        await screen.findByText('Triggered Typologies');
+        if (rejectsAll) {
+          expect(
+            await screen.findByText('No typologies triggered'),
+          ).toBeInTheDocument();
+          expect(screen.queryByText('(Typology 0)')).not.toBeInTheDocument();
+          expect(screen.queryByText('(Typology 1)')).not.toBeInTheDocument();
+        } else {
+          expect(await screen.findByText('(Typology 1)')).toBeInTheDocument();
+          if (included) {
+            expect(await screen.findByText('(Typology 0)')).toBeInTheDocument();
+            expect(
+              await screen.findByText('(Rule 0 first)'),
+            ).toBeInTheDocument();
+            expect(value.alerted_typologies[firstIndex].alertThreshold).toEqual(
+              threshold ?? defaultThreshold,
+            );
+          } else {
+            expect(screen.queryByText('(Typology 0)')).not.toBeInTheDocument();
+          }
+          const sibling = screen.getByRole('button', { name: /Typology 1/u });
+          const section = within(sibling.parentElement!);
+          if (included) fireEvent.click(sibling);
+          expect(
+            await section.findByText('(Rule 1 first)'),
+          ).toBeInTheDocument();
+          expect(section.queryByText('(Rule 0 first)')).not.toBeInTheDocument();
+        }
+        expect(
+          screen.queryByText('Error Loading Alert'),
+        ).not.toBeInTheDocument();
         expect(value).toEqual(before);
-        expect(value.alerted_typologies[index].alertThreshold).toEqual(
-          threshold ?? defaultThreshold,
-        );
       },
     );
 
@@ -1013,36 +1186,6 @@ describe('AlertsDetailModal', () => {
       },
     );
 
-    it.each([true, []])(
-      'does not guess occurrence correspondence for unsupported threshold %p',
-      async (threshold) => {
-        const firstIndex = 0;
-        const secondIndex = 1;
-        mockGetAlertById.mockResolvedValue(
-          evaluationAlert([
-            {
-              ...typology,
-              workflow: { ...typology.workflow, alertThreshold: threshold },
-            },
-            typology,
-          ]),
-        );
-        mockGetEvaluationDescriptions.mockResolvedValue({
-          alertId: 123,
-          typologies: [metadataFor(firstIndex), metadataFor(secondIndex)],
-        });
-        renderModal();
-        await screen.findByText('Triggered Typologies');
-        await waitFor(() => {
-          expect(screen.queryByRole('status')).not.toBeInTheDocument();
-        });
-        expect(screen.queryByText('(Typology 0)')).not.toBeInTheDocument();
-        expect(screen.queryByText('(Typology 1)')).not.toBeInTheDocument();
-        expect(screen.queryByText('(Rule 0 first)')).not.toBeInTheDocument();
-        expect(screen.queryByText('(Rule 1 first)')).not.toBeInTheDocument();
-      },
-    );
-
     it('retains exact threshold-field comparison after numeric comparison succeeds', async () => {
       const index = 0;
       const value = evaluationAlert();
@@ -1056,6 +1199,201 @@ describe('AlertsDetailModal', () => {
       expect(screen.queryByText('(Typology 0)')).not.toBeInTheDocument();
       expect(screen.queryByText('(Rule 0 first)')).not.toBeInTheDocument();
     });
+
+    const firstProjectedIndex = 0;
+    const secondProjectedIndex = 1;
+    const thirdProjectedIndex = 2;
+
+    it.each([
+      {
+        name: 'before',
+        raw: [[], typology, typology],
+        validIndexes: [secondProjectedIndex, thirdProjectedIndex],
+        malformedIndex: firstProjectedIndex,
+      },
+      {
+        name: 'between',
+        raw: [typology, [], typology],
+        validIndexes: [firstProjectedIndex, thirdProjectedIndex],
+        malformedIndex: secondProjectedIndex,
+      },
+      {
+        name: 'after',
+        raw: [typology, typology, []],
+        validIndexes: [firstProjectedIndex, secondProjectedIndex],
+        malformedIndex: thirdProjectedIndex,
+      },
+    ])(
+      'retains array placeholder positions $name valid typologies',
+      async ({ raw, validIndexes, malformedIndex }) => {
+        const value = evaluationAlert(raw);
+        const before = structuredClone(value);
+        const metadata = validIndexes
+          .map((index) => metadataFor(index))
+          .reverse();
+        metadata.push({
+          index: malformedIndex,
+          identity: { id: 'unknown', cfg: 'Unknown' },
+          description: available('Array metadata must not attach'),
+          rules: [],
+        });
+        mockGetAlertById.mockResolvedValue(value);
+        mockGetEvaluationDescriptions.mockResolvedValue({
+          alertId: 123,
+          typologies: metadata,
+        });
+        renderModal();
+        if (malformedIndex === firstProjectedIndex) {
+          await screen.findByText('No rules');
+        } else {
+          await screen.findByText('(Rule 0 first)');
+        }
+        for (const index of validIndexes) {
+          // eslint-disable-next-line no-await-in-loop -- Inspect and expand one rendered occurrence at a time.
+          const button = await screen.findByRole('button', {
+            name: new RegExp(`Typology ${index}`, 'u'),
+          });
+          const section = within(button.parentElement!);
+          const description = `(Rule ${index} first)`;
+          if (index !== firstProjectedIndex) fireEvent.click(button);
+          // eslint-disable-next-line no-await-in-loop -- Finish checking this expanded section before selecting its sibling.
+          expect(await section.findByText(description)).toBeInTheDocument();
+          expect(
+            section.getByText(`(Outcome ${index} first)`),
+          ).toBeInTheDocument();
+        }
+        expect(
+          screen.queryByText('(Array metadata must not attach)'),
+        ).not.toBeInTheDocument();
+        expect(value.alerted_typologies).toHaveLength(raw.length);
+        expect(value).toEqual(before);
+      },
+    );
+
+    it('isolates mixed malformed entries without guessing missing identities', async () => {
+      const arrayIndex = 4;
+      const objectIndex = 5;
+      const validIndex = 6;
+      const skippedNumber = 0;
+      const value = evaluationAlert([
+        null,
+        false,
+        skippedNumber,
+        'invalid',
+        [],
+        {},
+        typology,
+      ]);
+      const before = structuredClone(value);
+      mockGetAlertById.mockResolvedValue(value);
+      mockGetEvaluationDescriptions.mockResolvedValue({
+        alertId: 123,
+        typologies: [
+          {
+            index: arrayIndex,
+            identity: { id: 'unknown', cfg: 'Unknown' },
+            description: available('Array metadata must not attach'),
+            rules: [],
+          },
+          {
+            index: objectIndex,
+            identity: { id: 'unknown', cfg: 'Unknown' },
+            description: available(
+              'Object fallback must not authorize metadata',
+            ),
+            rules: [],
+          },
+          metadataFor(validIndex),
+        ],
+      });
+      renderModal();
+      await screen.findByText('No rules');
+      const button = await screen.findByRole('button', { name: /Typology 6/u });
+      const section = within(button.parentElement!);
+      fireEvent.click(button);
+      expect(await section.findByText('(Rule 6 first)')).toBeInTheDocument();
+      expect(
+        screen.queryByText('(Array metadata must not attach)'),
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByText('(Object fallback must not authorize metadata)'),
+      ).not.toBeInTheDocument();
+      expect(value).toEqual(before);
+    });
+
+    const invalidRuleId = 17;
+    it.each([undefined, null, '', ' ', invalidRuleId])(
+      'numbers visible fallback labels without using them as identities: %p',
+      async (id) => {
+        const typologyIndex = 0;
+        const missingIndex = 1;
+        const validIndex = 3;
+        const trailingIndex = 4;
+        const value = evaluationAlert([
+          {
+            ...typology,
+            ruleResults: [
+              null,
+              { id, cfg: '1.0.0', wght: 1 },
+              [],
+              rule,
+              { cfg: '1.0.0', wght: 0 },
+            ],
+          },
+        ]);
+        const before = structuredClone(value);
+        mockGetAlertById.mockResolvedValue(value);
+        mockGetEvaluationDescriptions.mockResolvedValue({
+          alertId: 123,
+          typologies: [
+            {
+              ...metadataFor(typologyIndex),
+              rules: [
+                {
+                  index: missingIndex,
+                  identity: { id: 'rule-1', cfg: '1.0.0' },
+                  description: available('Fallback identity must not attach'),
+                  outcome: available('Fallback outcome must not attach'),
+                },
+                {
+                  index: validIndex,
+                  identity: { id: rule.id, cfg: rule.cfg },
+                  description: available('Original rule index 3'),
+                  outcome: available('Original outcome index 3'),
+                },
+                {
+                  index: trailingIndex,
+                  identity: { id: 'rule-3', cfg: '1.0.0' },
+                  description: available('Trailing fallback must not attach'),
+                  outcome: available('Trailing outcome must not attach'),
+                },
+              ],
+            },
+          ],
+        });
+        renderModal();
+        const first = await screen.findByText('rule-1');
+        expect(
+          within(first.parentElement!.parentElement!).getByText('Weight: 1.00'),
+        ).toBeInTheDocument();
+        expect(await screen.findByText('rule-3')).toBeInTheDocument();
+        expect(screen.queryByText('rule-2')).not.toBeInTheDocument();
+        expect(screen.queryByText('rule-5')).not.toBeInTheDocument();
+        expect(
+          await screen.findByText('(Original rule index 3)'),
+        ).toBeInTheDocument();
+        expect(
+          screen.getByText('(Original outcome index 3)'),
+        ).toBeInTheDocument();
+        expect(
+          screen.queryByText('(Fallback identity must not attach)'),
+        ).not.toBeInTheDocument();
+        expect(
+          screen.queryByText('(Trailing fallback must not attach)'),
+        ).not.toBeInTheDocument();
+        expect(value).toEqual(before);
+      },
+    );
 
     it('joins original filtered indexes and preserves repeated occurrences', async () => {
       mockGetAlertById.mockResolvedValue(
