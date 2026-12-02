@@ -420,7 +420,7 @@ describe('AlertsLakehouseService', () => {
       expect(parsedRules[0].ruleId).toBe('rule-010');
     });
 
-    it('parses a typology\'s rules when returned as a JSON string instead of an array', async () => {
+    it("parses a typology's rules when returned as a JSON string instead of an array", async () => {
       http.mockReturnValue(
         okHttp([
           {
@@ -432,9 +432,7 @@ describe('AlertsLakehouseService', () => {
                 typology_cfg: '004@1.0.0',
                 typology_score: 400,
                 rule_count_in_typology: 1,
-                rules: JSON.stringify([
-                  { rule_id: 'rule-020', rule_weight: 150, rule_sub_ref: '.02', rule_independent_variable: null },
-                ]),
+                rules: JSON.stringify([{ rule_id: 'rule-020', rule_weight: 150, rule_sub_ref: '.02', rule_independent_variable: null }]),
               },
             ],
           },
@@ -606,6 +604,34 @@ describe('AlertsLakehouseService', () => {
       expect(result.totalAlerts).toBe(0);
     });
 
+    it('counts every alert the entity is part of in one row, whether it was the debtor or the creditor', async () => {
+      await service.getAlertHistorySummary('DEFAULT', 'entity1', 'year');
+
+      const sql = (http.mock.calls[0][1] as { sql_query: string }).sql_query;
+      // an entity that is debtor in some alerts and creditor in others must not be split into one row per role
+      expect(sql).not.toMatch(/GROUP BY\s+entity/);
+      expect(sql).not.toContain('entity_role');
+      expect(sql).toContain("(td.debtor_id = 'entity1' OR td.creditor_id = 'entity1')");
+    });
+
+    it('counts SAR/STR filings by the task name, because task_type is never filled in', async () => {
+      await service.getAlertHistorySummary('DEFAULT', 'entity1', 'year');
+
+      const sql = (http.mock.calls[0][1] as { sql_query: string }).sql_query;
+      expect(sql).toContain("name = 'SAR/STR Filing'");
+      expect(sql).not.toContain('task_type');
+    });
+
+    it('reads the single aggregate row as the summary', async () => {
+      http.mockReturnValue(
+        okHttp([{ total_alerts: '44', cases_opened: '44', investigations: '2', sar_filings: '0', total_value: '1234.5' }]),
+      );
+
+      const result = await service.getAlertHistorySummary('DEFAULT', 'entity1', 'year');
+
+      expect(result).toEqual({ totalAlerts: 44, casesOpened: 44, investigations: 2, sarFilings: 0, totalValue: 1234.5 });
+    });
+
     it('handles day granularity (matches the switch and zeroes the time-of-day)', async () => {
       await service.getAlertHistorySummary('DEFAULT', 'entity1', 'day');
       expect(http).toHaveBeenCalled();
@@ -628,9 +654,7 @@ describe('AlertsLakehouseService', () => {
 
     it('throws on error', async () => {
       http.mockReturnValue(errHttp());
-      await expect(service.getAlertHistorySummary('DEFAULT', 'entity1', 'day')).rejects.toThrow(
-        'Failed to fetch alert history summary',
-      );
+      await expect(service.getAlertHistorySummary('DEFAULT', 'entity1', 'day')).rejects.toThrow('Failed to fetch alert history summary');
     });
   });
 
@@ -658,9 +682,7 @@ describe('AlertsLakehouseService', () => {
 
     it('throws on error', async () => {
       http.mockReturnValue(errHttp());
-      await expect(service.getAlertHistoryTimeline('DEFAULT', 'entity1', 'day')).rejects.toThrow(
-        'Failed to fetch alert history timeline',
-      );
+      await expect(service.getAlertHistoryTimeline('DEFAULT', 'entity1', 'day')).rejects.toThrow('Failed to fetch alert history timeline');
     });
   });
 
