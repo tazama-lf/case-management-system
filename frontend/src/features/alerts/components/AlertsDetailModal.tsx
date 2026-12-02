@@ -26,6 +26,11 @@ import { formatDate } from '@/shared/utils/dateUtils';
 import { useQueryClient } from '@tanstack/react-query';
 import { caseService } from '../../cases/services/caseService';
 import authService from '@/features/auth/services/authService';
+import type { EvaluationDescriptionsResponse } from '../types/evaluation-description.types';
+import {
+  ACTIVE_SESSION_KEY,
+  ACTIVE_SESSION_USER,
+} from '../../auth/services/sessionLock';
 
 interface AlertsDetailModalProps {
   alertId: number | null;
@@ -43,17 +48,6 @@ interface AlertsDetailModalProps {
   refreshTrigger?: number;
 }
 
-interface AlertedRuleResultResponse {
-  id?: unknown;
-  cfg?: unknown;
-  wght?: unknown;
-  weight?: unknown;
-  prcgTm?: unknown;
-  tenantId?: unknown;
-  subRuleRef?: unknown;
-  indpdntVarbl?: unknown;
-  independentVariable?: unknown;
-}
 interface AlertedTypologyResponse {
   id?: unknown;
   cfg?: unknown;
@@ -66,6 +60,13 @@ interface AlertedTypologyResponse {
 type AlertWithAlertedTypologies = TriageAlert & {
   alerted_typologies?: AlertedTypologyResponse[] | null;
 };
+
+interface EvaluationMetadataState {
+  alert: TriageAlert;
+  refreshTrigger: number;
+  status: 'loading' | 'ready' | 'unavailable';
+  response?: EvaluationDescriptionsResponse;
+}
 
 const convertToLegacyAlert = (alert: TriageAlert): LegacyAlert => ({
   alert_id: alert.alert_id,
@@ -85,11 +86,14 @@ const convertToLegacyAlert = (alert: TriageAlert): LegacyAlert => ({
 });
 
 interface TriggeredRuleDetail {
+  sourceIndex: number;
   ruleId: string;
-  ruleCfg: string,
+  ruleCfg: string;
   ruleWeight: number;
   subRef?: string;
   independentVariable?: unknown;
+  description: string;
+  outcomeDescription: string;
 }
 
 interface TriggeredTypologyDetail {
@@ -99,6 +103,7 @@ interface TriggeredTypologyDetail {
   typologyScore: number;
   alertThreshold: number;
   interdictionThreshold: number;
+  description: string;
   rules: TriggeredRuleDetail[];
 }
 
@@ -126,27 +131,195 @@ const getScoreTextColor = (score: number): string => {
   return 'text-yellow-700';
 };
 
+const originalTypologyIndexes = (
+  alert: AlertWithAlertedTypologies,
+  sources: readonly AlertedTypologyResponse[],
+): Array<number | undefined> => {
+  const tadpResult = alert.alert_data?.tadpResult;
+  const raw = isRecord(tadpResult) ? tadpResult.typologyResult : undefined;
+  if (!Array.isArray(raw)) return [];
+
+  const candidates: Array<{
+    index: number;
+    projection: AlertedTypologyResponse;
+  }> = [];
+
+  try {
+    raw.forEach((value: unknown, index: number): void => {
+      if (!value || typeof value !== 'object') return;
+      const evaluated = value as Record<string, unknown>;
+      const workflow = evaluated.workflow as
+        | { alertThreshold?: unknown; interdictionThreshold?: unknown }
+        | null
+        | undefined;
+      const result =
+        typeof evaluated.result === 'number' ? evaluated.result : 0;
+      const threshold = workflow?.alertThreshold ?? 0;
+
+      if (!(result >= Number(threshold))) return;
+
+      candidates.push({
+        index,
+        projection: {
+          id: evaluated.id ?? 'unknown',
+          cfg: evaluated.cfg ?? 'Unknown',
+          result,
+          alertThreshold: threshold,
+          interdictionThreshold: workflow?.interdictionThreshold ?? 0,
+          ruleResults: Array.isArray(evaluated.ruleResults)
+            ? evaluated.ruleResults
+            : [],
+        },
+      });
+    });
+  } catch {
+    // The backend also returns no projected typologies if comparison fails.
+    return [];
+  }
+
+  if (candidates.length !== sources.length) return [];
+
+  const fields: Array<keyof AlertedTypologyResponse> = [
+    'id',
+    'cfg',
+    'result',
+    'alertThreshold',
+    'interdictionThreshold',
+    'ruleResults',
+  ];
+
+  return sources.map((source, index) => {
+    const candidate = candidates[index];
+    const evaluated: unknown = raw[candidate.index];
+
+    if (
+      !isRecord(evaluated) ||
+      evaluated.id !== source.id ||
+      evaluated.cfg !== source.cfg
+    ) {
+      return undefined;
+    }
+
+    const matches = fields.every(
+      (field) =>
+        JSON.stringify(source[field]) ===
+        JSON.stringify(candidate.projection[field]),
+    );
+
+    return matches ? candidate.index : undefined;
+  });
+};
+
+const matchingOccurrence = (
+  collection: unknown,
+  index: number | undefined,
+  id: unknown,
+  cfg: unknown,
+): Record<string, unknown> | undefined => {
+  if (
+    index === undefined ||
+    typeof id !== 'string' ||
+    id.trim().length === 0 ||
+    typeof cfg !== 'string' ||
+    cfg.trim().length === 0 ||
+    !Array.isArray(collection)
+  ) {
+    return undefined;
+  }
+
+  const invalidAddress = collection.some(
+    (value: unknown) =>
+      !isRecord(value) ||
+      typeof value.index !== 'number' ||
+      !Number.isSafeInteger(value.index) ||
+      value.index < 0,
+  );
+  if (invalidAddress) return undefined;
+
+  const matches = collection.filter(
+    (value: unknown): value is Record<string, unknown> =>
+      isRecord(value) && value.index === index,
+  );
+  if (matches.length !== 1) return undefined;
+
+  const [match] = matches;
+  const { identity } = match;
+  return isRecord(identity) && identity.id === id && identity.cfg === cfg
+    ? match
+    : undefined;
+};
+
+const descriptionText = (value: unknown, loading: boolean): string => {
+  if (
+    isRecord(value) &&
+    value.status === 'available' &&
+    typeof value.text === 'string' &&
+    value.text.trim().length > 0 &&
+    (value.source === 'evaluation' || value.source === 'configuration')
+  ) {
+    return value.text;
+  }
+
+  return loading ? 'Loading description...' : 'Description unavailable.';
+};
+
 const extractTriggeredTypologies = (
   alert: AlertWithAlertedTypologies,
+  metadata?: unknown,
+  loading = false,
 ): TriggeredTypologyDetail[] => {
-  const alertedTypologies = Array.isArray(alert.alerted_typologies)
+  const alertedTypologies: AlertedTypologyResponse[] = Array.isArray(
+    alert.alerted_typologies,
+  )
     ? alert.alerted_typologies.filter(isRecord)
     : [];
+  const sourceIndexes = originalTypologyIndexes(alert, alertedTypologies);
 
-  return alertedTypologies.map((source: AlertedTypologyResponse, index) => {
-    const ruleResults = Array.isArray(source.ruleResults)
-      ? source.ruleResults.filter(isRecord)
+  return alertedTypologies.map((source, index) => {
+    const typologyMetadata = matchingOccurrence(
+      metadata,
+      sourceIndexes[index],
+      source.id,
+      source.cfg,
+    );
+    const ruleResults: readonly unknown[] = Array.isArray(source.ruleResults)
+      ? source.ruleResults
       : [];
+    const rules: TriggeredRuleDetail[] = [];
 
-    const rules = ruleResults.map(
-      (rule: AlertedRuleResultResponse, ruleIndex): TriggeredRuleDetail => ({
-        ruleId: asString(rule.id, `rule-${ruleIndex + 1}`),
+    ruleResults.forEach((rule, ruleIndex): void => {
+      if (!isRecord(rule)) return;
+
+      const ruleMetadata = matchingOccurrence(
+        typologyMetadata?.rules,
+        ruleIndex,
+        rule.id,
+        rule.cfg,
+      );
+      const ruleId = asString(rule.id, `rule-${rules.length + 1}`);
+      const metadataDescription = ruleMetadata?.description;
+      const synthetic =
+        ruleId.startsWith('EFRuP@') ||
+        (isRecord(metadataDescription) &&
+          metadataDescription.status === 'unavailable' &&
+          metadataDescription.reason === 'synthetic');
+
+      rules.push({
+        sourceIndex: ruleIndex,
+        ruleId,
         ruleCfg: asString(rule.cfg, 'none'),
         ruleWeight: asNumber(rule.wght ?? rule.weight, 0),
         subRef: asString(rule.subRuleRef),
         independentVariable: rule.indpdntVarbl ?? rule.independentVariable,
-      }),
-    );
+        description: synthetic
+          ? ''
+          : descriptionText(metadataDescription, loading),
+        outcomeDescription:
+          synthetic && rule.subRuleRef !== '.err'
+            ? ''
+            : descriptionText(ruleMetadata?.outcome, loading),
+      });
+    });
 
     const typologyId = asString(source.id, 'unknown');
     const typologyCfg = asString(source.cfg, 'Unknown');
@@ -158,6 +331,7 @@ const extractTriggeredTypologies = (
       typologyScore: asNumber(source.result, 0),
       alertThreshold: asNumber(source.alertThreshold, 0),
       interdictionThreshold: asNumber(source.interdictionThreshold, 0),
+      description: descriptionText(typologyMetadata?.description, loading),
       rules,
     };
   });
@@ -183,7 +357,8 @@ const extractFlowProcessorData = (
       ? typology.ruleResults.filter(isRecord)
       : [];
     const flowProcessorRule = ruleResults.find(
-      (rule) => typeof rule.id === 'string' && rule.id.startsWith(EFRUP_RULE_ID_PREFIX),
+      (rule) =>
+        typeof rule.id === 'string' && rule.id.startsWith(EFRUP_RULE_ID_PREFIX),
     );
     const subRuleRef = flowProcessorRule?.subRuleRef;
     if (typeof subRuleRef === 'string' && subRuleRef.trim()) {
@@ -272,6 +447,8 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
   const [alert, setAlert] = useState<TriageAlert | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [evaluationMetadata, setEvaluationMetadata] =
+    useState<EvaluationMetadataState | null>(null);
   const [expandedTypologies, setExpandedTypologies] = useState<Set<string>>(
     new Set(),
   );
@@ -283,12 +460,14 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
   const [hasCaseAccess, setHasCaseAccess] = useState<boolean>(false);
   const [hasRelatedCaseAccess, setHasRelatedCaseAccess] =
     useState<boolean>(false);
-  const [activeDataTab, setActiveDataTab] = useState<"transaction" | "alert">(
-    "transaction",
+  const [activeDataTab, setActiveDataTab] = useState<'transaction' | 'alert'>(
+    'transaction',
   );
 
   const { data: caseDetails } = useCase(alert?.case_id);
-  const { data: relatedCaseDetails } = useCase(alert?.related_case_id ?? undefined);
+  const { data: relatedCaseDetails } = useCase(
+    alert?.related_case_id ?? undefined,
+  );
 
   const canPerformActions = canActOnCase(caseDetails?.status);
   const isComplianceOfficer = authService.hasCMSComplianceOfficerRole();
@@ -301,7 +480,7 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
     (!isComplianceOfficer ||
       relatedCaseDetails?.status === 'STATUS_82_CLOSED_CONFIRMED');
   const restrictedCaseTitle =
-    "Compliance officers can only view closed confirmed cases";
+    'Compliance officers can only view closed confirmed cases';
 
   const toggleTypology = (typologyKey: string) => {
     setExpandedTypologies((prev) => {
@@ -314,7 +493,8 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
       return next;
     });
   };
-  const getAlertStatusColor = (status?: string | null): string => status?.toUpperCase() === 'ALRT'
+  const getAlertStatusColor = (status?: string | null): string =>
+    status?.toUpperCase() === 'ALRT'
       ? 'text-red-600 bg-red-50'
       : 'text-green-600 bg-green-50';
 
@@ -331,29 +511,78 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
   }, [alert]);
 
   useEffect(() => {
-    const fetchAlertDetails = async () => {
-      if (!alertId || !isOpen) {
-        setAlert(null);
-        return;
-      }
+    let active = true;
+    const isCurrent = (): boolean => active;
+    const controller = new AbortController();
 
-      setAlert(null);
-      setLoading(true);
-      setError(null);
+    setAlert(null);
+    setEvaluationMetadata(null);
+    setError(null);
+    setActionHistory([]);
+    setLoadingHistory(false);
 
+    if (!alertId || !isOpen) {
+      setLoading(false);
+      return () => {
+        active = false;
+        controller.abort();
+      };
+    }
+
+    setLoading(true);
+
+    const fetchAlertDetails = async (): Promise<void> => {
       try {
-        await new Promise((resolve) => setTimeout(resolve, 500));
         const alertDetails = await triageService.getAlertById(alertId);
-        setAlert(alertDetails);
+        if (!isCurrent()) return;
+        if (alertDetails.alert_id !== alertId) {
+          throw new Error('Alert response does not match the requested alert');
+        }
 
-        // Invalidate case queries for both primary and related cases
+        setAlert(alertDetails);
+        setEvaluationMetadata({
+          alert: alertDetails,
+          refreshTrigger,
+          status: 'loading',
+        });
+
+        // Separate request: metadata never controls the Alert Details result.
+        void triageService
+          .getEvaluationDescriptions(alertId, controller.signal)
+          .then(
+            (response): void => {
+              if (!isCurrent()) return;
+
+              const valid =
+                isRecord(response) &&
+                response.alertId === alertId &&
+                Array.isArray(response.typologies) &&
+                response.reason === undefined;
+
+              setEvaluationMetadata({
+                alert: alertDetails,
+                refreshTrigger,
+                status: valid ? 'ready' : 'unavailable',
+                response: valid ? response : undefined,
+              });
+            },
+            (): void => {
+              if (!isCurrent()) return;
+              setEvaluationMetadata({
+                alert: alertDetails,
+                refreshTrigger,
+                status: 'unavailable',
+              });
+            },
+          );
+
         if (alertDetails.case_id) {
-          queryClient.invalidateQueries({
+          void queryClient.invalidateQueries({
             queryKey: ['case', alertDetails.case_id],
           });
         }
         if (alertDetails.related_case_id) {
-          queryClient.invalidateQueries({
+          void queryClient.invalidateQueries({
             queryKey: ['case', alertDetails.related_case_id],
           });
         }
@@ -361,22 +590,64 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
         setLoadingHistory(true);
         try {
           const history = await triageService.getAlertActionHistory(alertId);
-          setActionHistory(Array.isArray(history) ? history : []);
+          if (isCurrent()) {
+            setActionHistory(Array.isArray(history) ? history : []);
+          }
         } catch {
-          setActionHistory([]);
+          if (isCurrent()) setActionHistory([]);
         } finally {
-          setLoadingHistory(false);
+          if (isCurrent()) setLoadingHistory(false);
         }
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : 'Failed to load alert details',
-        );
+        if (isCurrent()) {
+          setError(
+            err instanceof Error ? err.message : 'Failed to load alert details',
+          );
+        }
       } finally {
-        setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     };
 
-    fetchAlertDetails();
+    // Preserve the existing initial loading delay.
+    const timer = window.setTimeout(() => {
+      void fetchAlertDetails();
+    }, 500);
+
+    const handleSessionChange = (event: StorageEvent): void => {
+      if (
+        event.storageArea !== null &&
+        event.storageArea !== window.localStorage
+      ) {
+        return;
+      }
+
+      const sessionChanged =
+        event.key === null ||
+        ((event.key === ACTIVE_SESSION_KEY ||
+          event.key === ACTIVE_SESSION_USER) &&
+          event.newValue !== event.oldValue);
+
+      if (!sessionChanged) return;
+
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+      setEvaluationMetadata(null);
+      setAlert(null);
+      setLoading(false);
+      setLoadingHistory(false);
+      setError('Your session changed. Reload Alert Details to continue.');
+    };
+
+    window.addEventListener('storage', handleSessionChange);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+      window.removeEventListener('storage', handleSessionChange);
+    };
   }, [alertId, isOpen, queryClient, refreshTrigger]);
 
   useEffect(() => {
@@ -511,7 +782,7 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
     );
   }
 
-  if (!alert) {
+  if (alert?.alert_id !== alertId) {
     return null;
   }
 
@@ -530,7 +801,20 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
     }
   };
 
-  const triggeredTypologies = extractTriggeredTypologies(alert);
+  const metadataMatches =
+    evaluationMetadata?.alert === alert &&
+    evaluationMetadata.refreshTrigger === refreshTrigger;
+  const metadataLoading =
+    metadataMatches && evaluationMetadata.status === 'loading';
+  const metadataTypologies =
+    metadataMatches && evaluationMetadata.status === 'ready'
+      ? evaluationMetadata.response?.typologies
+      : undefined;
+  const triggeredTypologies = extractTriggeredTypologies(
+    alert,
+    metadataTypologies,
+    metadataLoading,
+  );
   const flowProcessorData = extractFlowProcessorData(alert);
 
   return (
@@ -633,8 +917,7 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
                     </div>
                   </div>
                   <p className="text-sm text-gray-500">
-                    Alert ID: {alert.alert_id} • Source:{' '}
-                    {alert.source ?? 'N/A'}
+                    Alert ID: {alert.alert_id} • Source: {alert.source ?? 'N/A'}
                   </p>
                 </div>
 
@@ -777,20 +1060,22 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
                   <div className="flex-1 lg:max-w-[48%] bg-white rounded-lg">
                     <div className="flex items-center border-b border-gray-200 mb-4">
                       <button
-                        onClick={() => setActiveDataTab("transaction")}
-                        className={`px-4 py-2 text-sm font-medium transition-colors relative ${activeDataTab === "transaction"
-                          ? "text-blue-600 border-b-2 border-blue-600"
-                          : "text-gray-600 hover:text-gray-900"
-                          }`}
+                        onClick={() => setActiveDataTab('transaction')}
+                        className={`px-4 py-2 text-sm font-medium transition-colors relative ${
+                          activeDataTab === 'transaction'
+                            ? 'text-blue-600 border-b-2 border-blue-600'
+                            : 'text-gray-600 hover:text-gray-900'
+                        }`}
                       >
                         Transaction Data
                       </button>
                       <button
-                        onClick={() => setActiveDataTab("alert")}
-                        className={`px-4 py-2 text-sm font-medium transition-colors relative ${activeDataTab === "alert"
-                          ? "text-blue-600 border-b-2 border-blue-600"
-                          : "text-gray-600 hover:text-gray-900"
-                          }`}
+                        onClick={() => setActiveDataTab('alert')}
+                        className={`px-4 py-2 text-sm font-medium transition-colors relative ${
+                          activeDataTab === 'alert'
+                            ? 'text-blue-600 border-b-2 border-blue-600'
+                            : 'text-gray-600 hover:text-gray-900'
+                        }`}
                       >
                         Evaluation Response Data
                       </button>
@@ -799,14 +1084,18 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
                     <div className="max-h-64 max-w-full overflow-y-auto overflow-x-hidden rounded-lg bg-gray-50 p-4">
                       {activeDataTab === 'transaction' ? (
                         alert.transaction ? (
-                          <pre className={jsonPreviewClassName}>{formatJson(alert.transaction)}</pre>
+                          <pre className={jsonPreviewClassName}>
+                            {formatJson(alert.transaction)}
+                          </pre>
                         ) : (
                           <div className="text-sm text-gray-600">
                             No transaction data
                           </div>
                         )
                       ) : alert.alert_data ? (
-                        <pre className={jsonPreviewClassName}>{formatJson(alert.alert_data)}</pre>
+                        <pre className={jsonPreviewClassName}>
+                          {formatJson(alert.alert_data)}
+                        </pre>
                       ) : (
                         <div className="text-sm text-gray-600">
                           No alert data
@@ -839,12 +1128,13 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
                             className="flex items-start space-x-3 p-3 bg-gray-50 rounded-lg"
                           >
                             <div
-                              className={`flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center mt-1 ${action.outcome === 'SUCCESS'
-                                ? 'bg-green-100 text-green-600'
-                                : action.outcome === 'FAILURE'
-                                  ? 'bg-red-100 text-red-600'
-                                  : 'bg-blue-100 text-blue-600'
-                                }`}
+                              className={`flex-shrink-0 w-6 h-6 rounded-full flex items-center justify-center mt-1 ${
+                                action.outcome === 'SUCCESS'
+                                  ? 'bg-green-100 text-green-600'
+                                  : action.outcome === 'FAILURE'
+                                    ? 'bg-red-100 text-red-600'
+                                    : 'bg-blue-100 text-blue-600'
+                              }`}
                             >
                               <ClockIcon className="w-4 h-4" />
                             </div>
@@ -879,6 +1169,15 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
                   )}
                 </div>
 
+                <p className="mb-3 text-xs text-gray-500">
+                  Descriptions show current configuration content for the
+                  evaluated versions; historical wording may differ.
+                </p>
+                {metadataLoading && (
+                  <p role="status" className="mb-3 text-xs text-gray-500">
+                    Loading descriptions...
+                  </p>
+                )}
                 <div className="space-y-3">
                   {triggeredTypologies.length > 0 ? (
                     triggeredTypologies.map((typology) => (
@@ -893,7 +1192,7 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
                           }}
                           className="w-full px-4 py-3 flex items-center justify-between hover:bg-gray-100 transition-colors"
                         >
-                          <div className="flex items-center gap-3 flex-1">
+                          <div className="flex min-w-0 flex-1 items-center gap-3 text-left">
                             {expandedTypologies.has(typology.typologyKey) ? (
                               <ChevronUpIcon className="h-4 w-4 text-gray-500" />
                             ) : (
@@ -909,6 +1208,9 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
 
                               <span className="text-sm font-medium text-gray-900">
                                 {typology.typologyCfg}
+                              </span>
+                              <span className="min-w-0 whitespace-pre-wrap break-words text-sm text-gray-600 [overflow-wrap:anywhere]">
+                                ({typology.description})
                               </span>
 
                               <span className="text-xs font-medium text-blue-700 bg-blue-100 px-2 py-0.5 rounded">
@@ -937,32 +1239,43 @@ const AlertsDetailModal: React.FC<AlertsDetailModalProps> = ({
                         {expandedTypologies.has(typology.typologyKey) && (
                           <div className="px-4 pb-4 space-y-2 border-t border-gray-200 pt-3 bg-white">
                             {typology.rules.length > 0 ? (
-                              typology.rules.map((rule, idx) => (
+                              typology.rules.map((rule) => (
                                 <div
-                                  key={idx}
+                                  key={rule.sourceIndex}
                                   className="flex items-start gap-2"
                                 >
-                                  <div className="flex-shrink-0 mt-1">
+                                  <div className="mt-1 flex-shrink-0">
                                     <div className="h-1.5 w-1.5 rounded-full bg-gray-400" />
                                   </div>
 
-                                  <div>
-                                    <div className="text-sm text-gray-900">
-                                      {rule.ruleId}
+                                  <div className="min-w-0 flex-1">
+                                    <div className="whitespace-pre-wrap break-words text-sm text-gray-900 [overflow-wrap:anywhere]">
+                                      <span>{rule.ruleId}</span>{' '}
+                                      {rule.description && (
+                                        <span>({rule.description})</span>
+                                      )}{' '}
+                                      <span className="text-xs text-gray-500">
+                                        [cfg: {rule.ruleCfg}]
+                                      </span>
                                     </div>
 
-                                    <div className="text-xs text-gray-500 mt-0.5">
+                                    <div className="mt-0.5 text-xs text-gray-500">
                                       Weight: {rule.ruleWeight.toFixed(2)}
                                     </div>
 
                                     {rule.subRef && (
-                                      <div className="text-xs text-gray-500 mt-0.5">
-                                        Sub-ref: {rule.subRef}
+                                      <div className="mt-0.5 whitespace-pre-wrap break-words text-xs text-gray-500 [overflow-wrap:anywhere]">
+                                        Sub-ref: {rule.subRef}{' '}
+                                        {rule.outcomeDescription && (
+                                          <span>
+                                            ({rule.outcomeDescription})
+                                          </span>
+                                        )}
                                       </div>
                                     )}
 
                                     {rule.independentVariable != null && (
-                                      <div className="text-xs text-gray-500 mt-0.5">
+                                      <div className="mt-0.5 break-words text-xs text-gray-500">
                                         Independent Variable:{' '}
                                         {String(rule.independentVariable)}
                                       </div>

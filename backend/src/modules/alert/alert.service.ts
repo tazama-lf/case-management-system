@@ -197,6 +197,20 @@ export class AlertService {
     }
   }
 
+  async getAlertForTenant(alertId: number, tenantId: string): Promise<Alert> {
+    const alert = await this.alertRepository.getAlertById(alertId);
+
+    if (!alert) {
+      throw new NotFoundException(`Alert ${alertId} not found`);
+    }
+
+    if (alert.tenant_id !== tenantId) {
+      throw new NotFoundException(`Alert ${alertId} is not accessible for this tenant`);
+    }
+
+    return alert;
+  }
+
   async getAlertDetails(
     alertId: number,
     tenantId: string,
@@ -221,15 +235,7 @@ export class AlertService {
     alerted_typologies: AlertedTypology[];
   } | null> {
     try {
-      const alert = await this.alertRepository.getAlertById(alertId);
-
-      if (!alert) {
-        throw new NotFoundException(`Alert ${alertId} not found`);
-      }
-
-      if (alert.tenant_id !== tenantId) {
-        throw new NotFoundException(`Alert ${alertId} is not accessible for this tenant`);
-      }
+      const alert = await this.getAlertForTenant(alertId, tenantId);
 
       this.loggerService.log(`Alert ${alertId} opened by user ${userId} for review at ${new Date().toISOString()}`, AlertService.name);
 

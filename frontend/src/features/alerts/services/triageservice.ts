@@ -11,6 +11,7 @@ import type {
   TransactionDataResponseDTO,
   TransactionDetailRecordDTO,
 } from '../types/triage.types';
+import type { EvaluationDescriptionsResponse } from '../types/evaluation-description.types';
 
 class TriageService {
   private readonly baseUrl = '/api/v1/triage/alerts';
@@ -134,6 +135,16 @@ class TriageService {
     } catch (error) {
       throw this.handleError(error, 'fetch alert details');
     }
+  }
+
+  async getEvaluationDescriptions(
+    alertId: number,
+    signal?: AbortSignal,
+  ): Promise<EvaluationDescriptionsResponse> {
+    return await apiClient.get<EvaluationDescriptionsResponse>(
+      `${this.alertBaseUrl}/${alertId}/evaluation-descriptions`,
+      { signal, cache: 'no-store' },
+    );
   }
 
   async getAlertActionHistory(alertId: number): Promise<ActionHistory[]> {
