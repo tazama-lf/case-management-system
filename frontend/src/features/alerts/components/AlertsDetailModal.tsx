@@ -151,8 +151,12 @@ const originalTypologyIndexes = (
     const result = typeof value.result === 'number' ? value.result : 0;
     const threshold = workflow.alertThreshold ?? 0;
 
-    // Unsupported threshold shapes cannot establish a safe correspondence.
-    if (typeof threshold !== 'number' || !(result >= threshold)) return;
+    if (
+      (typeof threshold !== 'number' && typeof threshold !== 'string') ||
+      !(result >= Number(threshold))
+    ) {
+      return;
+    }
 
     candidates.push({
       index,

@@ -1,5 +1,3 @@
-// SPDX-License-Identifier: Apache-2.0
-
 import { Test } from '@nestjs/testing';
 import { Reflector } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
@@ -276,10 +274,78 @@ describe('Authenticated evaluation descriptions', () => {
     expect(response.body.typologies[0].rules[0].description.status).toBe('available');
   });
 
+  it('retrieves only explicitly owned rule metadata when the typology tenant is absent', async () => {
+    const row = storedAlert();
+    Reflect.deleteProperty(row.alert_data.tadpResult.typologyResult[0], 'tenantId');
+    const before = structuredClone(row);
+    repository.getAlertById.mockResolvedValue(row);
+    const response = await request(app.getHttpServer())
+      .get('/api/v1/alert/7/evaluation-descriptions')
+      .set('Authorization', `Bearer ${outer}`)
+      .expect(200);
+    expect(fetchSpy).toHaveBeenCalledWith(tenant, outer, { typologies: [], rules: [ruleKey] });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get.mock.calls[0][1].headers.Authorization).toBe(`Bearer ${outer}`);
+    expect(new URL(get.mock.calls[0][0]).pathname).toBe('/v1/admin/configuration/rule');
+    expect(response.body.typologies[0].description).toEqual({ status: 'unavailable', reason: 'missing-context' });
+    expect(response.body.typologies[0].rules[0].description).toEqual({
+      status: 'available',
+      text: 'Rule description',
+      source: 'configuration',
+    });
+    expect(row).toEqual(before);
+  });
+
+  it.each([undefined, null, 'Other'])(
+    'does not request metadata for an unverified rule tenant %p under a missing parent tenant',
+    async (ruleTenant) => {
+      const row = storedAlert();
+      Reflect.deleteProperty(row.alert_data.tadpResult.typologyResult[0], 'tenantId');
+      Object.assign(row.alert_data.tadpResult.typologyResult[0].ruleResults[0], {
+        tenantId: ruleTenant,
+        subRuleRef: '.err',
+        reason: 'Private runtime evidence',
+      });
+      repository.getAlertById.mockResolvedValue(row);
+      const response = await request(app.getHttpServer())
+        .get('/api/v1/alert/7/evaluation-descriptions')
+        .set('Authorization', `Bearer ${outer}`)
+        .expect(200);
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(get).not.toHaveBeenCalled();
+      expect(response.body.typologies[0].rules[0].description.status).toBe('blocked');
+      expect(JSON.stringify(response.body)).not.toContain('Private runtime evidence');
+    },
+  );
+
+  it('rejects foreign configuration ownership on the missing-parent compatibility path', async () => {
+    const row = storedAlert();
+    Reflect.deleteProperty(row.alert_data.tadpResult.typologyResult[0], 'tenantId');
+    repository.getAlertById.mockResolvedValue(row);
+    const implementation = get.getMockImplementation()!;
+    get.mockImplementation(async (url: string, options: unknown) => {
+      const result = await implementation(url, options);
+      result.data.data[0].tenantId = 'Other';
+      result.data.data[0].desc = 'Foreign description';
+      return result;
+    });
+    const response = await request(app.getHttpServer())
+      .get('/api/v1/alert/7/evaluation-descriptions')
+      .set('Authorization', `Bearer ${outer}`)
+      .expect(200);
+    expect(response.body.typologies[0].rules[0].description).toEqual({ status: 'unavailable', reason: 'lookup-failed' });
+    expect(JSON.stringify(response.body)).not.toContain('Foreign description');
+  });
+
   it('returns current exact-key content and does not mutate stored evaluation evidence', async () => {
     const row = storedAlert();
     const before = structuredClone(row);
     repository.getAlertById.mockResolvedValue(row);
+    const initial = await request(app.getHttpServer())
+      .get('/api/v1/alert/7/evaluation-descriptions')
+      .set('Authorization', `Bearer ${outer}`)
+      .expect(200);
+    expect(initial.body.typologies[0].rules[0].description.text).toBe('Rule description');
     const implementation = get.getMockImplementation()!;
 
     get.mockImplementation(async (url: string, options: unknown) => {

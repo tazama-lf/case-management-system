@@ -1,9 +1,6 @@
-// SPDX-License-Identifier: Apache-2.0
-
 import { prepareEvaluationDescriptions, resolveEvaluationDescriptions } from '../src/modules/alert/evaluation-descriptions';
 import type { MetadataResults } from '../src/modules/alert/evaluation-descriptions';
 import { cms408PrototypeEvaluation } from './fixtures/evaluation-context/prototype-evaluation.fixture';
-import { cms408PrototypeDescriptions } from './fixtures/evaluation-context/prototype-descriptions.fixture';
 
 const tenant = 'Tenant-Synthetic';
 const key = { id: 'Rule@MixedCase', cfg: ' 7.02 ' };
@@ -109,11 +106,89 @@ describe('Evaluation descriptions', () => {
     expect(result.typologies[1].rules[1].description).toEqual(available('Rule meaning'));
   });
 
-  it('does not inherit missing embedded tenants or use transaction authority', () => {
-    const value = { ...alert([typology([rule({ tenantId: null })], { tenantId: undefined })]), transaction: { TenantId: tenant } };
-    expect(run(value).typologies[0].description).toEqual(reason('invalid-tenant'));
+  it('does not inherit missing rule tenants or use transaction authority', () => {
+    const value = {
+      ...alert([typology([rule({ tenantId: undefined })], { tenantId: undefined })]),
+      transaction: { TenantId: tenant },
+    };
+    const plan = prepareEvaluationDescriptions(tenant, value);
+    const result = resolveEvaluationDescriptions(plan, metadata());
+    expect(plan.keys).toEqual({ typologies: [], rules: [] });
+    expect(result.typologies[0].description).toEqual(reason('missing-context'));
+    expect(result.typologies[0].rules[0].description).toEqual(reason('invalid-tenant'));
     const conflicting = { ...alert(), transaction: { TenantId: 'Other' } };
     expect(prepareEvaluationDescriptions('Other', conflicting).tenantId).toBeNull();
+  });
+
+  it.each([
+    ['matching tenants', tenant, tenant, undefined, undefined],
+    ['missing parent', undefined, tenant, 'missing-context', undefined],
+    ['missing parent with conflicting rule', undefined, 'Other', 'missing-context', 'tenant-conflict'],
+    ['conflicting parent', 'Other', tenant, 'tenant-conflict', 'tenant-conflict'],
+    ['conflicting rule', tenant, 'Other', undefined, 'tenant-conflict'],
+    ['both missing', undefined, undefined, 'missing-context', 'invalid-tenant'],
+    ['missing rule', tenant, undefined, undefined, 'invalid-tenant'],
+    ['case-sensitive rule', undefined, 'tenant-synthetic', 'missing-context', 'tenant-conflict'],
+    ['whitespace-sensitive rule', undefined, ' Tenant-Synthetic', 'missing-context', 'tenant-conflict'],
+  ])('%s', (_name, parentTenant, ruleTenant, typologyFailure, ruleFailure) => {
+    const value = freeze(alert([typology([rule({ tenantId: ruleTenant })], { tenantId: parentTenant })]));
+    const before = structuredClone(value);
+    const plan = prepareEvaluationDescriptions(tenant, value);
+    const result = resolveEvaluationDescriptions(plan, metadata());
+    expect(plan.keys).toEqual({
+      typologies: typologyFailure === undefined ? [typologyKey] : [],
+      rules: ruleFailure === undefined ? [key] : [],
+    });
+    expect(result.typologies[0].description).toEqual(
+      typologyFailure === undefined ? available('Typology meaning') : reason(typologyFailure),
+    );
+    expect(result.typologies[0].rules[0].description).toEqual(ruleFailure === undefined ? available('Rule meaning') : reason(ruleFailure));
+    expect(value).toEqual(before);
+  });
+
+  it.each([null, '', ' ', 0, false, {}, []])('blocks malformed parent or rule tenant %p', (invalid) => {
+    for (const [parentTenant, ruleTenant] of [
+      [invalid, tenant],
+      [tenant, invalid],
+    ]) {
+      const value = alert([
+        typology([rule({ tenantId: ruleTenant, subRuleRef: '.err', reason: 'Private runtime evidence' })], { tenantId: parentTenant }),
+      ]);
+      const plan = prepareEvaluationDescriptions(tenant, value);
+      const result = resolveEvaluationDescriptions(plan, metadata());
+      expect(plan.keys.rules).toEqual([]);
+      expect(result.typologies[0].rules[0].description).toEqual(reason('invalid-tenant'));
+      expect(JSON.stringify(result)).not.toContain('Private runtime evidence');
+    }
+  });
+
+  it('keeps valid rules and typologies independent of missing or conflicting siblings', () => {
+    const value = freeze(
+      alert([
+        typology([rule(), rule({ id: 'Foreign', tenantId: 'Other' })], { tenantId: undefined }),
+        typology([rule({ subRuleRef: '.err', reason: 'Private runtime evidence' })], { tenantId: 'Other' }),
+        typology(),
+      ]),
+    );
+    const before = structuredClone(value);
+    const plan = prepareEvaluationDescriptions(tenant, value);
+    const result = resolveEvaluationDescriptions(plan, metadata());
+    expect(plan.keys).toEqual({ typologies: [typologyKey], rules: [key] });
+    expect(result.typologies[0].description).toEqual(reason('missing-context'));
+    expect(result.typologies[0].rules[0].description).toEqual(available('Rule meaning'));
+    expect(result.typologies[0].rules[1].description).toEqual(reason('tenant-conflict'));
+    expect(result.typologies[1].rules[0].description).toEqual(reason('tenant-conflict'));
+    expect(result.typologies[2].description).toEqual(available('Typology meaning'));
+    expect(JSON.stringify(result)).not.toContain('Private runtime evidence');
+    expect(value).toEqual(before);
+  });
+
+  it('retains map corroboration when the typology tenant is absent', () => {
+    const value = alert([typology([rule()], { tenantId: undefined })]);
+    expect(prepareEvaluationDescriptions(tenant, { ...value, network_map: map() }).keys).toEqual({ typologies: [], rules: [key] });
+    for (const networkMap of [{ ...map(), tenantId: 'Other' }, map([{ ...key, cfg: 'Other' }]), { ...map(), cfg: undefined }]) {
+      expect(prepareEvaluationDescriptions(tenant, { ...value, network_map: networkMap }).keys).toEqual({ typologies: [], rules: [] });
+    }
   });
 
   it('preserves repeated typology/rule occurrences and original indexes while deduplicating retrieval keys', () => {
@@ -328,33 +403,50 @@ describe('Evaluation descriptions', () => {
   it('preserves canonical 33 numeric rules plus EFRuP, zeros, exact precision and stored errors', () => {
     const value = freeze({ tenant_id: 'DEFAULT', alert_data: cms408PrototypeEvaluation });
     const before = structuredClone(value);
+    const raw = cms408PrototypeEvaluation.tadpResult.typologyResult[0].ruleResults;
+    const configurations = raw.filter((r) => !r.id.startsWith('EFRuP@'));
     const plan = prepareEvaluationDescriptions('DEFAULT', value);
     expect(plan.keys.typologies).toHaveLength(1);
+    expect(plan.keys.rules).toEqual(configurations.map(({ id, cfg }) => ({ id, cfg })));
     expect(plan.keys.rules).toHaveLength(33);
-    // Synthetic documents use prototype text as expectations, not historical authority.
     const data: MetadataResults = {
-      typologies: [{ ...plan.keys.typologies[0], tenantId: 'DEFAULT', desc: cms408PrototypeDescriptions.typology.description }],
-      rules: cms408PrototypeDescriptions.rules
-        .filter((r) => !r.id.startsWith('EFRuP@'))
-        .map((r) => ({
+      typologies: [{ ...plan.keys.typologies[0], tenantId: 'DEFAULT', desc: 'Synthetic typology description' }],
+      rules: configurations.map((r, index) => {
+        const configured = { subRuleRef: r.subRuleRef, reason: `Synthetic outcome ${index}` };
+        return {
           id: r.id,
           cfg: r.cfg,
           tenantId: 'DEFAULT',
-          desc: r.description,
-          config: { bands: r.outcome === null ? [] : [{ subRuleRef: r.outcome.subRuleRef, reason: r.outcome.text }] },
-        })),
+          desc: `Synthetic rule ${index}`,
+          config: r.subRuleRef === '.err' ? {} : r.subRuleRef.startsWith('.x') ? { exitConditions: [configured] } : { bands: [configured] },
+        };
+      }),
     };
     const result = resolveEvaluationDescriptions(plan, data);
+    const missing = resolveEvaluationDescriptions(plan, { typologies: [], rules: [] });
+    expect(result.typologies[0].description).toEqual(available('Synthetic typology description'));
+    expect(missing.typologies[0].description).toEqual(reason('not-found'));
     expect(result.typologies[0].rules).toHaveLength(34);
     expect(result.typologies[0].rules.map((r) => r.index)).toEqual(Array.from({ length: 34 }, (_, i) => i));
-    const raw = cms408PrototypeEvaluation.tadpResult.typologyResult[0].ruleResults;
     expect(raw.filter((r) => r.wght === 0)).toHaveLength(25);
     expect(raw.find((r) => r.id === '018@1.0.0')?.indpdntVarbl).toBe(9.090909090909092);
-    for (const [i, original] of raw.entries()) {
-      if ('reason' in original) expect(result.typologies[0].rules[i].outcome).toEqual(available(original.reason, 'evaluation'));
-      else if (i !== 33) expect(result.typologies[0].rules[i].outcome.status).toBe('available');
+    for (const [index, original] of raw.entries()) {
+      const resolvedRule = result.typologies[0].rules[index];
+      const missingRule = missing.typologies[0].rules[index];
+      if (original.id.startsWith('EFRuP@')) {
+        expect(resolvedRule.description).toEqual(reason('synthetic'));
+        continue;
+      }
+      expect(resolvedRule.description).toEqual(available(`Synthetic rule ${index}`));
+      expect(missingRule.description).toEqual(reason('not-found'));
+      if ('reason' in original) {
+        expect(resolvedRule.outcome).toEqual(available(original.reason, 'evaluation'));
+        expect(missingRule.outcome).toEqual(available(original.reason, 'evaluation'));
+      } else {
+        expect(resolvedRule.outcome).toEqual(available(`Synthetic outcome ${index}`));
+        expect(missingRule.outcome).toEqual(reason('not-found'));
+      }
     }
-    expect(result.typologies[0].rules[33].description).toEqual(reason('synthetic'));
     expect(value).toEqual(before);
   });
 });

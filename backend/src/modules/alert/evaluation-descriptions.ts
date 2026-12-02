@@ -181,10 +181,12 @@ function prepareTypology(
   message: { value?: RecordValue; reason?: DescriptionReason },
 ): TypologyPlan {
   if (!record(value)) return { index, reason: 'invalid-context', synthetic: false, rules: [] };
-  const tenantIssue = tenantReason(tenantId, value.tenantId);
+  const tenantMissing = value.tenantId === undefined;
+  const tenantIssue = tenantMissing ? undefined : tenantReason(tenantId, value.tenantId);
   const pair = identity(value);
   const mapTypology = message.value !== undefined && pair.key !== undefined ? reference(message.value.typologies, pair.key) : {};
-  const reason = tenantIssue ?? pair.reason ?? message.reason ?? mapTypology.reason;
+  const ruleReason = tenantIssue ?? pair.reason ?? message.reason ?? mapTypology.reason;
+  const reason = ruleReason ?? (tenantMissing ? 'missing-context' : undefined);
   const flowProcessor = record(value.workflow) ? text(value.workflow.flowProcessor) : undefined;
   const rules: RulePlan[] = [];
   if (Array.isArray(value.ruleResults)) {
@@ -195,7 +197,7 @@ function prepareTypology(
           ruleIndex,
           tenantId,
           tenantIssue,
-          reason,
+          ruleReason,
           mapTypology.value,
           flowProcessor,
         ),

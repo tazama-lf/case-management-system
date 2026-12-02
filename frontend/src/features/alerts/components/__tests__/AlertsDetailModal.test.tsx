@@ -877,11 +877,11 @@ describe('AlertsDetailModal', () => {
       alert_data: { status: 'ALRT', tadpResult: { typologyResult: raw } },
       alerted_typologies: raw.flatMap((value) => {
         const workflow = value.workflow as
-          | { alertThreshold?: number; interdictionThreshold?: number }
+          | { alertThreshold?: unknown; interdictionThreshold?: number }
           | undefined;
         const result = typeof value.result === 'number' ? value.result : 0;
         const threshold = workflow?.alertThreshold ?? 0;
-        if (!(result >= threshold)) return [];
+        if (!(result >= Number(threshold))) return [];
         return [
           {
             id: value.id,
@@ -906,6 +906,155 @@ describe('AlertsDetailModal', () => {
     beforeEach(() => {
       mockGetAlertById.mockResolvedValue(evaluationAlert());
       mockGetEvaluationDescriptions.mockResolvedValue(responseFor());
+    });
+
+    it.each([
+      typology.workflow.alertThreshold,
+      typology.result,
+      '50',
+      '100',
+      ' 50 ',
+      '5e1',
+      '',
+      ' ',
+      undefined,
+      null,
+    ])(
+      'associates metadata without replacing the evaluated threshold %p',
+      async (threshold) => {
+        const index = 0;
+        const defaultThreshold = 0;
+        const value = evaluationAlert([
+          {
+            ...typology,
+            workflow: { ...typology.workflow, alertThreshold: threshold },
+          },
+        ]);
+        const before = structuredClone(value);
+        mockGetAlertById.mockResolvedValue(value);
+        renderModal();
+        expect(await screen.findByText('(Typology 0)')).toBeInTheDocument();
+        expect(await screen.findByText('(Rule 0 first)')).toBeInTheDocument();
+        expect(value).toEqual(before);
+        expect(value.alerted_typologies[index].alertThreshold).toEqual(
+          threshold ?? defaultThreshold,
+        );
+      },
+    );
+
+    it('preserves original indexes across mixed numeric and string thresholds', async () => {
+      const skippedIndex = 0;
+      const firstIndex = 1;
+      const secondIndex = 2;
+      const skippedResult = 0;
+      const secondResult = 110;
+      const value = evaluationAlert([
+        { ...typology, result: skippedResult },
+        {
+          ...typology,
+          workflow: { ...typology.workflow, alertThreshold: '50' },
+        },
+        { ...typology, result: secondResult },
+      ]);
+      const before = structuredClone(value);
+      mockGetAlertById.mockResolvedValue(value);
+      mockGetEvaluationDescriptions.mockResolvedValue({
+        alertId: 123,
+        typologies: [
+          metadataFor(secondIndex),
+          metadataFor(skippedIndex),
+          metadataFor(firstIndex),
+        ],
+      });
+      renderModal();
+      const first = await screen.findByRole('button', { name: /Typology 1/u });
+      const second = screen.getByRole('button', { name: /Typology 2/u });
+      const firstSection = within(first.parentElement!);
+      expect(
+        await firstSection.findByText('(Rule 1 first)'),
+      ).toBeInTheDocument();
+      expect(
+        firstSection.queryByText('(Rule 2 first)'),
+      ).not.toBeInTheDocument();
+      expect(screen.queryByText('(Typology 0)')).not.toBeInTheDocument();
+      fireEvent.click(second);
+      const secondSection = within(second.parentElement!);
+      expect(
+        await secondSection.findByText('(Rule 2 first)'),
+      ).toBeInTheDocument();
+      expect(
+        secondSection.queryByText('(Rule 1 first)'),
+      ).not.toBeInTheDocument();
+      expect(value).toEqual(before);
+    });
+
+    it.each(['not-a-number', '101'])(
+      'excludes a nonmatching string threshold %p without shifting a valid sibling',
+      async (threshold) => {
+        const skippedIndex = 0;
+        const validIndex = 1;
+        mockGetAlertById.mockResolvedValue(
+          evaluationAlert([
+            {
+              ...typology,
+              workflow: { ...typology.workflow, alertThreshold: threshold },
+            },
+            typology,
+          ]),
+        );
+        mockGetEvaluationDescriptions.mockResolvedValue({
+          alertId: 123,
+          typologies: [metadataFor(skippedIndex), metadataFor(validIndex)],
+        });
+        renderModal();
+        expect(await screen.findByText('(Typology 1)')).toBeInTheDocument();
+        expect(await screen.findByText('(Rule 1 first)')).toBeInTheDocument();
+        expect(screen.queryByText('(Typology 0)')).not.toBeInTheDocument();
+      },
+    );
+
+    it.each([true, []])(
+      'does not guess occurrence correspondence for unsupported threshold %p',
+      async (threshold) => {
+        const firstIndex = 0;
+        const secondIndex = 1;
+        mockGetAlertById.mockResolvedValue(
+          evaluationAlert([
+            {
+              ...typology,
+              workflow: { ...typology.workflow, alertThreshold: threshold },
+            },
+            typology,
+          ]),
+        );
+        mockGetEvaluationDescriptions.mockResolvedValue({
+          alertId: 123,
+          typologies: [metadataFor(firstIndex), metadataFor(secondIndex)],
+        });
+        renderModal();
+        await screen.findByText('Triggered Typologies');
+        await waitFor(() => {
+          expect(screen.queryByRole('status')).not.toBeInTheDocument();
+        });
+        expect(screen.queryByText('(Typology 0)')).not.toBeInTheDocument();
+        expect(screen.queryByText('(Typology 1)')).not.toBeInTheDocument();
+        expect(screen.queryByText('(Rule 0 first)')).not.toBeInTheDocument();
+        expect(screen.queryByText('(Rule 1 first)')).not.toBeInTheDocument();
+      },
+    );
+
+    it('retains exact threshold-field comparison after numeric comparison succeeds', async () => {
+      const index = 0;
+      const value = evaluationAlert();
+      value.alerted_typologies[index].alertThreshold = '50';
+      mockGetAlertById.mockResolvedValue(value);
+      renderModal();
+      await screen.findByText('Triggered Typologies');
+      await waitFor(() => {
+        expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      });
+      expect(screen.queryByText('(Typology 0)')).not.toBeInTheDocument();
+      expect(screen.queryByText('(Rule 0 first)')).not.toBeInTheDocument();
     });
 
     it('joins original filtered indexes and preserves repeated occurrences', async () => {
