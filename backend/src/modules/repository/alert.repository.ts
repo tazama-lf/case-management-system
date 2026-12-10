@@ -7,6 +7,7 @@ import { extractTransactionIdentifiers } from './utils/extractTransactionIdentif
 import { TransactionDTO } from 'src/dtos/Transaction.dto';
 import { JsonValue } from './utils/types/JsonValue';
 import { BaseRepository } from './base.repository';
+import { ErrorMessages } from 'src/constants/messages';
 
 @Injectable()
 export class AlertRepository extends BaseRepository {
@@ -85,7 +86,7 @@ export class AlertRepository extends BaseRepository {
     });
 
     if (!alert) {
-      throw new NotFoundException(`Alert with ID ${alertId} not found`);
+      throw new NotFoundException(ErrorMessages.ALERT_NOT_FOUND(String(alertId)));
     }
 
     return alert;

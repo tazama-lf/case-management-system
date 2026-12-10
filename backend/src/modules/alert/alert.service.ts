@@ -15,6 +15,7 @@ import { EventLogService } from '../event_log/eventLog.service';
 import { GoldLakehouseService } from '../gold-lakehouse/gold-lakehouse.service';
 import { transactionDataResponseDTO } from './dto/transactionHistory.dto';
 import { AlertedTypology } from './types/alert.types';
+import { ErrorMessages } from 'src/constants/messages';
 @Injectable()
 export class AlertService {
   constructor(
@@ -129,14 +130,7 @@ export class AlertService {
   ): Promise<{ transactionData: transactionDataResponseDTO }> {
     this.loggerService.log(`Alert ID:  ${alertId}`, AlertService.name);
 
-    const alert = await this.alertRepository.getAlertById(alertId);
-    if (!alert) {
-      throw new NotFoundException(`Alert ${alertId} not found`);
-    }
-
-    if (alert.tenant_id !== tenantId) {
-      throw new NotFoundException(`Alert ${alertId} is not accessible for this tenant`);
-    }
+    const alert = await this.getAlertForTenant(alertId, tenantId);
 
     const referenceIdData = await this.alertRepository.getReferenceId(alert.txtp, tenantId);
     const referenceId = extractReferenceId(alert.transaction as unknown as JsonValue, 10, 0, referenceIdData.referenceIdName);
@@ -197,15 +191,12 @@ export class AlertService {
     }
   }
 
+  // An alert in another tenant must look exactly like an alert that does not exist, so a caller cannot tell the two apart
   async getAlertForTenant(alertId: number, tenantId: string): Promise<Alert> {
     const alert = await this.alertRepository.getAlertById(alertId);
 
-    if (!alert) {
-      throw new NotFoundException(`Alert ${alertId} not found`);
-    }
-
-    if (alert.tenant_id !== tenantId) {
-      throw new NotFoundException(`Alert ${alertId} is not accessible for this tenant`);
+    if (alert?.tenant_id !== tenantId) {
+      throw new NotFoundException(ErrorMessages.ALERT_NOT_FOUND(String(alertId)));
     }
 
     return alert;
@@ -305,11 +296,7 @@ export class AlertService {
       performed_at: Date;
     }>;
   }> {
-    const alert = await this.alertRepository.getAlertById(alertId);
-
-    if (!alert) {
-      throw new NotFoundException(`Alert with ID ${alertId} was not found for tenant ${tenantId}.`);
-    }
+    await this.getAlertForTenant(alertId, tenantId);
 
     const history = await this.eventLogService.getActionHistoryForAlert(alertId);
     return {

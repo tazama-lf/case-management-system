@@ -6,8 +6,6 @@ export const ErrorMessages = {
   TRIAGE_ALREADY_COMPLETE: 'Triage Already Complete',
   CASE_ALREADY_CLOSED: (caseId: string, alertId: string) => `Case ${caseId} linked with alert ${alertId} is already closed`,
   ALERT_NOT_FOUND: (alertId: string) => `Alert ${alertId} not found`,
-  ALERT_NOT_ACCESSIBLE: (alertId: string) => `Alert ${alertId} is not accessible for this tenant`,
-  ALERT_NOT_FOUND_FOR_TENANT: (alertId: string, tenantId: string) => `Alert with ID ${alertId} was not found for tenant ${tenantId}.`,
   CASE_NOT_FOUND: (caseId: string) => `Case ${caseId} not found`,
 
   // Generic error messages
