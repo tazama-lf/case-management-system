@@ -220,7 +220,7 @@ export class AlertController {
   @ApiResponse({ status: 200, type: AlertEvaluationDescriptionsDTO })
   @ApiResponse({ status: 400, description: 'Invalid alert identifier' })
   @ApiResponse({ status: 401, description: 'CMS authentication failed' })
-  @ApiResponse({ status: 404, description: 'Alert not accessible' })
+  @ApiResponse({ status: 404, description: 'Alert not found' })
   @Header('Cache-Control', 'private, no-store')
   @Header('Pragma', 'no-cache')
   async getEvaluationDescriptions(

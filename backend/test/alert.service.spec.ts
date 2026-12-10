@@ -474,6 +474,37 @@ describe('AlertService', () => {
     });
   });
 
+  // An alert in another tenant must be indistinguishable from one that does not exist
+  describe('alert in another tenant', () => {
+    const lookups: Array<[string, () => Promise<unknown>]> = [
+      ['getAlertForTenant', () => service.getAlertForTenant(1, 'tenant-123')],
+      ['getAlertTransactionalData', () => service.getAlertTransactionalData(1, 'tenant-123')],
+      ['getAlertDetails', () => service.getAlertDetails(1, 'tenant-123', 'user-123')],
+      ['getAlertActionHistory', () => service.getAlertActionHistory(1, 'tenant-123', 'user-123')],
+    ];
+
+    it.each(lookups)('%s answers the same for a missing alert and an alert in another tenant', async (_name, lookup) => {
+      alertRepository.getAlertById.mockResolvedValue(null);
+      const missing = await lookup().catch((error: unknown) => error);
+
+      alertRepository.getAlertById.mockResolvedValue({ ...mockAlert, tenant_id: 'other-tenant' });
+      const otherTenant = await lookup().catch((error: unknown) => error);
+
+      expect(missing).toBeInstanceOf(NotFoundException);
+      expect(otherTenant).toBeInstanceOf(NotFoundException);
+      expect((otherTenant as NotFoundException).getStatus()).toBe((missing as NotFoundException).getStatus());
+      expect((otherTenant as NotFoundException).getResponse()).toEqual((missing as NotFoundException).getResponse());
+      expect((otherTenant as NotFoundException).message).toBe('Alert 1 not found');
+    });
+
+    it('does not read the action history of an alert in another tenant', async () => {
+      alertRepository.getAlertById.mockResolvedValue({ ...mockAlert, tenant_id: 'other-tenant' });
+
+      await expect(service.getAlertActionHistory(1, 'tenant-123', 'user-123')).rejects.toThrow(NotFoundException);
+      expect(eventLogService.getActionHistoryForAlert).not.toHaveBeenCalled();
+    });
+  });
+
   // ===================== getAlertActionHistory =====================
   describe('getAlertActionHistory', () => {
     const mockHistory = [
