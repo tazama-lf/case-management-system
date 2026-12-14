@@ -189,6 +189,28 @@ describe('TransactionLakehouseService', () => {
       expect(result.edges[0].timestamp).toBe('2024-01-31');
     });
 
+    it('names the centre account after its own side of the transaction, so a creditor account is not labelled with the debtor name', async () => {
+      http
+        .mockReturnValueOnce(okHttp([{ account_id: 'creditor-acc', account_name: 'Mule 1' }]))
+        .mockReturnValueOnce(okHttp([]))
+        .mockReturnValueOnce(okHttp([]))
+        .mockReturnValueOnce(okHttp([]))
+        .mockReturnValueOnce(okHttp([]))
+        .mockReturnValueOnce(okHttp([]));
+
+      const result = await service.getTransactionNetworkData('creditor-acc', 'DEFAULT', '30d');
+
+      const centreSql = (http.mock.calls[0][1] as { sql_query: string }).sql_query;
+      // the name is chosen by which side matches the account, never by "the debtor's name if there is one"
+      expect(centreSql).toContain("CASE WHEN debtor_account_id = 'creditor-acc' THEN debtor_name ELSE creditor_name END");
+      expect(centreSql).not.toContain('COALESCE(debtor_name');
+      // rows without a name must not decide the label: the name is aggregated so a NULL never wins, and the result does not depend on row order
+      expect(centreSql).toContain('MAX(CASE WHEN debtor_account_id');
+      expect(centreSql).toContain('GROUP BY');
+      expect(centreSql).not.toContain('SELECT DISTINCT');
+      expect(result.centerAccount.accountHolder).toBe('Mule 1');
+    });
+
     it('returns HIGH velocity when tx/day > 0.5', async () => {
       http
         .mockReturnValueOnce(okHttp([{ account_id: 'acc1' }]))
@@ -242,7 +264,7 @@ describe('TransactionLakehouseService', () => {
       expect(result.connectedAccounts[0].transactionStats.frequency).toBe('0.3/day');
     });
 
-    it('marks a connected account with alerts using its OWN alert history, not the center account\'s', async () => {
+    it("marks a connected account with alerts using its OWN alert history, not the center account's", async () => {
       http
         .mockReturnValueOnce(okHttp([{ account_id: 'acc1', account_name: 'Center' }]))
         .mockReturnValueOnce(
@@ -299,7 +321,7 @@ describe('TransactionLakehouseService', () => {
       expect(result.centerAccount.isInvestigated).toBe(true);
     });
 
-    it('includes each node\'s counterparty identifier alongside its account identifier', async () => {
+    it("includes each node's counterparty identifier alongside its account identifier", async () => {
       http
         .mockReturnValueOnce(okHttp([{ account_id: 'acc1', account_name: 'Center' }]))
         .mockReturnValueOnce(
@@ -338,6 +360,21 @@ describe('TransactionLakehouseService', () => {
     it('throws on error', async () => {
       http.mockReturnValue(errHttp());
       await expect(service.getTransactionNetworkData('acc1', 'DEFAULT', 'day')).rejects.toThrow(HttpException);
+    });
+
+    it('counts payments (pacs.008) only, not their pacs.002 status rows, in the outbound, inbound and per-transaction queries', async () => {
+      http.mockReturnValueOnce(okHttp([{ account_id: 'acc1', account_name: 'Center' }])).mockReturnValue(okHttp([]));
+
+      await service.getTransactionNetworkData('acc1', 'DEFAULT', 'day');
+
+      const sqls = http.mock.calls.map((call) => (call[1] as { sql_query: string }).sql_query);
+      const outbound = sqls.find((sql) => sql.includes("'OUTBOUND' as flow_direction"));
+      const inbound = sqls.find((sql) => sql.includes("'INBOUND' as flow_direction"));
+      const perTransaction = sqls.find((sql) => sql.includes('ORDER BY td.tx_event_ts ASC'));
+
+      expect(outbound).toContain("tx_type = 'pacs.008.001.10'");
+      expect(inbound).toContain("tx_type = 'pacs.008.001.10'");
+      expect(perTransaction).toContain("td.tx_type = 'pacs.008.001.10'");
     });
 
     it('returns transaction-level edges when raw transactions are available', async () => {
@@ -444,9 +481,33 @@ describe('TransactionLakehouseService', () => {
       http
         .mockReturnValueOnce(
           okHttp([
-            { transaction_id: 'tx1', event_date: '2024-01-01', tx_amount: 100, tx_ccy: 'USD', tx_type: 'pacs.008.001.10', is_alerted: 0, is_investigated: 0 },
-            { transaction_id: 'tx1', event_date: '2024-01-01', tx_amount: 100, tx_ccy: 'USD', tx_type: 'pacs.002.001.12', is_alerted: 0, is_investigated: 0 },
-            { transaction_id: 'tx1', event_date: '2024-01-01', tx_amount: 100, tx_ccy: 'USD', tx_type: 'pacs.002.001.12', is_alerted: 0, is_investigated: 0 },
+            {
+              transaction_id: 'tx1',
+              event_date: '2024-01-01',
+              tx_amount: 100,
+              tx_ccy: 'USD',
+              tx_type: 'pacs.008.001.10',
+              is_alerted: 0,
+              is_investigated: 0,
+            },
+            {
+              transaction_id: 'tx1',
+              event_date: '2024-01-01',
+              tx_amount: 100,
+              tx_ccy: 'USD',
+              tx_type: 'pacs.002.001.12',
+              is_alerted: 0,
+              is_investigated: 0,
+            },
+            {
+              transaction_id: 'tx1',
+              event_date: '2024-01-01',
+              tx_amount: 100,
+              tx_ccy: 'USD',
+              tx_type: 'pacs.002.001.12',
+              is_alerted: 0,
+              is_investigated: 0,
+            },
           ]),
         )
         .mockReturnValueOnce(okHttp([]));
